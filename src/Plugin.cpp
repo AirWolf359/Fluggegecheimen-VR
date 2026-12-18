@@ -30,6 +30,9 @@ namespace Fluggegecheimen
                 lastTick = now;
 
                 DestructionController::GetSingleton().TickMainUpdate(dt);
+#if defined(EXCLUSIVE_SKYRIM_VR)
+                UI::SettingsOverlay::CheckRenderHook(dt);
+#endif
             }
             static inline REL::Relocation<decltype(thunk)> orig;
         };
@@ -45,6 +48,9 @@ namespace Fluggegecheimen
                 Config::GetSingleton().LoadFromDisk();
                 DestructionController::GetSingleton().OnDataLoaded();
                 HitDetector::GetSingleton().RegisterSinks();
+#if defined(EXCLUSIVE_SKYRIM_VR)
+                UI::SettingsOverlay::EnsureRenderHook();
+#endif
                 break;
             case SKSE::MessagingInterface::kPreLoadGame:
                 DestructionController::GetSingleton().OnPreLoadGame();

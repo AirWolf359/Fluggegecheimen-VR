@@ -17,7 +17,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <atomic>
 #include <cstring>
+#include <format>
+#include <string>
 
 namespace Fluggegecheimen::UI
 {
@@ -154,8 +157,15 @@ namespace Fluggegecheimen::UI
         }
     }
 
+    namespace
+    {
+        bool                       g_endHookInstalled{ false };
+        std::atomic<std::uint64_t> g_endFrames{ 0 };
+    }
+
     void EndFrameHook::thunk(std::uint32_t windowID)
     {
+        g_endFrames.fetch_add(1, std::memory_order_relaxed);
         SettingsOverlay::OnRendererEnd();
         orig(windowID);
     }
@@ -184,15 +194,102 @@ namespace Fluggegecheimen::UI
     bool SettingsOverlay::InstallRenderHook()
     {
         const std::uintptr_t target = Addr::RendererEnd.address() + Addr::RendererEndCall();
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        {
+            // Logged before hooking: shows where the calls inside Renderer::End really are
+            const auto* code = reinterpret_cast<const std::uint8_t*>(Addr::RendererEnd.address());
+            std::string hex;
+            for (std::size_t i = 0; i < 0x7B; ++i) {
+                hex += std::format("{:02X} ", code[i]);
+            }
+            spdlog::info("SettingsOverlay: Renderer::End bytes: {}", hex);
+        }
+#endif
         const auto           opcode = *reinterpret_cast<const std::uint8_t*>(target);
         if (opcode != 0xE8) {
             spdlog::warn("SettingsOverlay: unexpected opcode 0x{:02X} at Renderer::End call site 0x{:X}; render hook skipped.", opcode, target);
             return false;
         }
         EndFrameHook::orig = SKSE::GetTrampoline().write_call<5>(target, EndFrameHook::thunk);
+        g_endHookInstalled = true;
         spdlog::info("SettingsOverlay: hooked BSGraphics::Renderer::End call (0x{:X}).", target);
         return true;
     }
+
+#if defined(EXCLUSIVE_SKYRIM_VR)
+    namespace
+    {
+        using PresentFn = HRESULT(__stdcall*)(IDXGISwapChain*, UINT, UINT);
+        PresentFn                  g_origPresent{ nullptr };
+        IDXGISwapChain*            g_gameSwapChain{ nullptr };
+        std::atomic<std::uint64_t> g_presentFrames{ 0 };
+        std::atomic<DWORD>         g_presentThread{ 0 };
+
+        HRESULT __stdcall PresentThunk(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags)
+        {
+            if (swapChain == g_gameSwapChain && !(flags & DXGI_PRESENT_TEST) && g_endFrames.load(std::memory_order_relaxed) == 0) {
+                g_presentThread.store(::GetCurrentThreadId());
+                g_presentFrames.fetch_add(1);
+                SettingsOverlay::OnRendererEnd();
+            }
+            return g_origPresent(swapChain, syncInterval, flags);
+        }
+
+        void InstallPresentHook()
+        {
+            if (g_origPresent) {
+                return;
+            }
+            auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+            auto* chain = renderer ? reinterpret_cast<IDXGISwapChain*>(renderer->GetRuntimeData().renderWindows[0].swapChain) : nullptr;
+            if (!chain) {
+                spdlog::error("Render hook fallback: no swap chain. Meshes cannot be read from the GPU; many objects will not break.");
+                return;
+            }
+            constexpr std::size_t kPresentSlot = 8;
+            void** slot = *reinterpret_cast<void***>(chain) + kPresentSlot;
+            DWORD  oldProtect = 0;
+            if (!::VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &oldProtect)) {
+                spdlog::error("Render hook fallback: VirtualProtect failed ({}).", ::GetLastError());
+                return;
+            }
+            g_gameSwapChain = chain;
+            g_origPresent = reinterpret_cast<PresentFn>(*slot);
+            *slot = reinterpret_cast<void*>(&PresentThunk);
+            ::VirtualProtect(slot, sizeof(void*), oldProtect, &oldProtect);
+            spdlog::warn("Render hook fallback: hooked IDXGISwapChain::Present.");
+        }
+    }
+
+    void SettingsOverlay::EnsureRenderHook()
+    {
+        if (!g_endHookInstalled) {
+            InstallPresentHook();
+        }
+    }
+
+    void SettingsOverlay::CheckRenderHook(float deltaSeconds)
+    {
+        static float elapsed = 0.0f;
+        static int   checks = 0;
+        if (checks >= 2 || (elapsed += deltaSeconds) < 10.0f) {
+            return;
+        }
+        elapsed = 0.0f;
+        const auto ends = g_endFrames.load();
+        const auto presents = g_presentFrames.load();
+        if (ends > 0 || presents > 0) {
+            checks = 2;
+            spdlog::info("Render hook OK: Renderer::End frames={}, Present frames={} (present thread {}, main thread {}).",
+                         ends, presents, g_presentThread.load(), ::GetCurrentThreadId());
+        } else if (++checks == 1) {
+            spdlog::warn("Render hook: no frames seen in 10 s.");
+            InstallPresentHook();
+        } else {
+            spdlog::error("Render hook: the fallback saw no frames either. Many objects will not break.");
+        }
+    }
+#endif
 
     void SettingsOverlay::Shutdown()
     {

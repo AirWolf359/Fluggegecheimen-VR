@@ -8,6 +8,12 @@ namespace Fluggegecheimen::UI
         static SettingsOverlay& GetSingleton();
 
         bool InstallRenderHook();
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        // GPU mesh readback depends on the render hook. If the Renderer::End call site is wrong or never runs,
+        // these fall back to IDXGISwapChain::Present, which needs no game address.
+        static void EnsureRenderHook();                      // at kDataLoaded
+        static void CheckRenderHook(float deltaSeconds);     // once, after 10 s of main updates
+#endif
         void Shutdown();
 
         static void OnRendererEnd();
