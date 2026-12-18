@@ -213,6 +213,7 @@ namespace Fluggegecheimen
                     low.find("anvil") != std::string::npos ||
                     low.find("workbench") != std::string::npos ||
                     low.find("grindstone") != std::string::npos ||
+                    low.find("sharpeningwheel") != std::string::npos ||
                     low.find("alchemy") != std::string::npos ||
                     low.find("enchant") != std::string::npos ||
                     low.find("smelter") != std::string::npos ||
@@ -517,6 +518,11 @@ namespace Fluggegecheimen
         std::vector<RE::NiPointer<RE::BSLightingShaderProperty>> dummyShaders;
         std::vector<RE::NiPointer<RE::NiAlphaProperty>> dummyAlphas;
 
+        // Queued first: a readback that fails at once reports it through the callback, which takes the job out again
+        {
+            std::scoped_lock lock(mutex_);
+            asyncPendingJobs_[asyncJobSeq_++] = job;
+        }
         const bool sync = Engine::MeshExtractor::GetSingleton().ExtractOrQueue(
             obj3D,
             base->GetFormID(),
@@ -537,9 +543,6 @@ namespace Fluggegecheimen
 
         if (sync) {
             ExecuteFractureWithMesh(job, syncMesh);
-        } else {
-            std::scoped_lock lock(mutex_);
-            asyncPendingJobs_[asyncJobSeq_++] = job;
         }
     }
 
@@ -704,6 +707,8 @@ namespace Fluggegecheimen
 
         auto planned = Geom::FracturePlanner::PlanFracture(scaledMesh, fparams);
         if (planned.empty()) {
+            spdlog::warn("DestructionController: no pieces could be cut from ref=0x{:08X} (kind={}, tris={}).",
+                         job.refFormID, static_cast<int>(job.kind), scaledMesh.TotalTriangles());
             return;
         }
 
@@ -719,7 +724,10 @@ namespace Fluggegecheimen
 
         // What stands on this object (collected before it goes, acted on after)
         std::vector<RE::TESObjectREFR*> looseOnTop, staticsOnTop;
-        if (settings.dropSupportedItems || settings.breakSupportedStatics) {
+        const auto* baseModel = ref->GetBaseObject() ? ref->GetBaseObject()->As<RE::TESModel>() : nullptr;
+        const char* modelPath = baseModel ? baseModel->GetModel() : nullptr;
+        if ((settings.dropSupportedItems || settings.breakSupportedStatics) &&
+            ObjectClassifier::CanSupportObjects(job.kind, modelPath ? modelPath : "")) {
             CollectSupported(ref, looseOnTop, staticsOnTop);
         }
 
@@ -1005,7 +1013,7 @@ namespace Fluggegecheimen
             }
             active.spawnPosSkyrim = shardWorldPos;
             active.rigidBody = rb;
-            active.bhkWorld = bhkWorld;
+            active.bhkWorld.reset(bhkWorld);
             active.visual = std::move(visual);
             active.parentNode.reset(parentNode);
             active.localMesh = std::move(pshard.mesh);

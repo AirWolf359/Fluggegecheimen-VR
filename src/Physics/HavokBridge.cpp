@@ -258,7 +258,7 @@ namespace Fluggegecheimen::Physics
         bool removed = false;
         removeEntity(hkWorld, &removed, rb);
         if (!removed) {
-            spdlog::warn(
+            spdlog::debug(
                 "HavokBridge::RemoveRigidBodyFromWorld deferred by Havok critical lock (rb=0x{:X}, world=0x{:X}).",
                 reinterpret_cast<std::uintptr_t>(rb),
                 reinterpret_cast<std::uintptr_t>(hkWorld));

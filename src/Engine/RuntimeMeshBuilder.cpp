@@ -165,7 +165,7 @@ namespace Fluggegecheimen::Engine
             static std::unordered_set<std::uint64_t> s_loggedTags;
             std::scoped_lock lk(s_logMutex);
             if (s_loggedTags.insert(shaderTag).second) {
-                SKSE::log::info(
+                SKSE::log::debug(
                     "Shard shader tag=0x{:X}: feature={} -> {} flags=0x{:016X} -> 0x{:016X} diffuse={} texSet={} twoSided={}",
                     shaderTag,
                     static_cast<int>(origFeature),

@@ -494,6 +494,9 @@ namespace Fluggegecheimen::Engine
         std::vector<GpuSubMeshSource> sources;
         CollectSubMeshesVisitor(rootNode, invRoot, sources);
         if (sources.empty()) {
+            if (onAsyncComplete) {
+                onAsyncComplete(0, false, {});  // otherwise the caller waits for a result that never comes
+            }
             return false;
         }
 

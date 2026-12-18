@@ -47,6 +47,18 @@ namespace Fluggegecheimen
         }
     }
 
+    bool ObjectClassifier::CanSupportObjects(Geom::DestructibleKind kind, const std::string& modelPath)
+    {
+        if (kind == Geom::DestructibleKind::Bush) {
+            return false;
+        }
+        if (kind != Geom::DestructibleKind::Tree) {
+            return true;
+        }
+        // Tree records are also used for animated props (market stalls), and stumps and logs are flat enough
+        return ContainsAny(ToLower(modelPath), { "architecture\\", "clutter\\", "furniture\\", "stump", "driftwood", "fallenlog", "treelog" });
+    }
+
     ClassificationResult ObjectClassifier::Classify(
         const ObjectDescriptor& desc,
         const Settings&         settings,

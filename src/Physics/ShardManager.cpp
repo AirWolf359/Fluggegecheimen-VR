@@ -6,8 +6,9 @@ namespace Fluggegecheimen::Physics
 {
     ShardManager& ShardManager::GetSingleton()
     {
-        static ShardManager instance;
-        return instance;
+        // Never destroyed: at process exit it would release physics worlds and D3D buffers the game already tore down
+        static auto* instance = new ShardManager();
+        return *instance;
     }
 
     std::uint64_t ShardManager::SpawnShard(ActiveShard shard, int maxActivePoolSize)
@@ -26,6 +27,7 @@ namespace Fluggegecheimen::Physics
     void ShardManager::TickMainThread(float)
     {
         std::scoped_lock lock(mutex_);
+        RetryPendingRemovalsLocked();
         const auto now = std::chrono::steady_clock::now();
 
         for (std::size_t i = 0; i < shards_.size();) {
@@ -51,19 +53,19 @@ namespace Fluggegecheimen::Physics
             // before gravity got it going, and it then hung in the air.
             if (s.rigidBody && !s.persistentStump && ageSec < 4.0f && s.lastWakeSec + 0.25f <= ageSec) {
                 s.lastWakeSec = ageSec;
-                RE::bhkWorld* liveWorld = (cell && cell->IsAttached()) ? cell->GetbhkWorld() : s.bhkWorld;
+                RE::bhkWorld* liveWorld = (cell && cell->IsAttached()) ? cell->GetbhkWorld() : s.bhkWorld.get();
                 HavokBridge::Activate(liveWorld, s.rigidBody);
             }
 
             if (s.rigidBody && s.siblingCollideAfterSec > 0.0f && ageSec >= s.siblingCollideAfterSec) {
-                RE::bhkWorld* liveWorld = (cell && cell->IsAttached()) ? cell->GetbhkWorld() : s.bhkWorld;
+                RE::bhkWorld* liveWorld = (cell && cell->IsAttached()) ? cell->GetbhkWorld() : s.bhkWorld.get();
                 if (HavokBridge::ClearSystemGroup(liveWorld, s.rigidBody)) {
                     s.siblingCollideAfterSec = 0.0f;
                 }
             }
 
             if (s.rigidBody && s.visual.node && !s.persistentStump) {
-                RE::bhkWorld* liveWorld = (cell && cell->IsAttached()) ? cell->GetbhkWorld() : s.bhkWorld;
+                RE::bhkWorld* liveWorld = (cell && cell->IsAttached()) ? cell->GetbhkWorld() : s.bhkWorld.get();
                 HavokBridge::SyncRigidBodyToNode(liveWorld, s.rigidBody, s.visual.node.get());
                 if (s.logMotionTelemetry && !s.motionTelemetryLogged && ageSec >= 0.35f) {
                     s.motionTelemetryLogged = true;
@@ -339,38 +341,44 @@ namespace Fluggegecheimen::Physics
         return c;
     }
 
+    void ShardManager::RetryPendingRemovalsLocked()
+    {
+        if (retiredSinceLog_ > 0) {
+            spdlog::info("ShardManager: retired {} pieces ({} from a world the player has left, {} waiting for Havok).",
+                         retiredSinceLog_, retiredOtherWorldSinceLog_, pendingRemovals_.size());
+            retiredSinceLog_ = 0;
+            retiredOtherWorldSinceLog_ = 0;
+        }
+        std::erase_if(pendingRemovals_, [](PendingBodyRemoval& p) {
+            if (p.rigidBody->world && ++p.framesWaiting % 60 != 0) {
+                return false;
+            }
+            if (p.rigidBody->world && !HavokBridge::RemoveRigidBodyFromWorld(p.bhkWorld.get(), p.rigidBody)) {
+                return false;
+            }
+            HavokBridge::ReleaseRigidBody(p.rigidBody);
+            return true;
+        });
+    }
+
     void ShardManager::RetireShardLocked(ActiveShard&& shard)
     {
         if (shard.rigidBody) {
-            RE::bhkWorld* liveWorld = nullptr;
-            if (shard.cellFormID != 0) {
-                if (auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(shard.cellFormID); cell && cell->IsAttached()) {
-                    liveWorld = cell->GetbhkWorld();
+            // Always the world the body was added to: after leaving an interior the player is already in another one
+            ++retiredSinceLog_;
+            if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+                auto* pcell = player->GetParentCell();
+                if (pcell && pcell->GetbhkWorld() != shard.bhkWorld.get()) {
+                    ++retiredOtherWorldSinceLog_;
                 }
             }
-            if (!liveWorld) {
-                if (auto* player = RE::PlayerCharacter::GetSingleton()) {
-                    if (auto* pcell = player->GetParentCell()) {
-                        liveWorld = pcell->GetbhkWorld();
-                    }
-                }
-            }
+            spdlog::debug("ShardManager: retiring shard {} (cell=0x{:08X}).", shard.id, shard.cellFormID);
 
-            bool removed = false;
-            const bool worldMatches = (liveWorld && shard.rigidBody->world == liveWorld->GetWorld1());
-            spdlog::info(
-                "ShardManager: retiring shard {} (cell=0x{:08X}, liveWorld={}, worldMatch={}, rbWorld=0x{:X}).",
-                shard.id,
-                shard.cellFormID,
-                liveWorld != nullptr,
-                worldMatches,
-                reinterpret_cast<std::uintptr_t>(shard.rigidBody->world));
-
-            if (worldMatches) {
-                removed = HavokBridge::RemoveRigidBodyFromWorld(liveWorld, shard.rigidBody);
-            }
-            if (!shard.rigidBody->world || removed) {
+            if (!shard.rigidBody->world || HavokBridge::RemoveRigidBodyFromWorld(shard.bhkWorld.get(), shard.rigidBody)) {
                 HavokBridge::ReleaseRigidBody(shard.rigidBody);
+            } else {
+                pendingRemovals_.push_back({ shard.rigidBody, shard.bhkWorld });
+                shard.rigidBody = nullptr;
             }
         }
 

@@ -3,7 +3,18 @@
 Modified version of Fluggegecheimen 1.3.0 (GPL-3.0-or-later, by Alhimik), ported to Skyrim VR 1.4.15 in December 2026.
 Version 1.3.4 was released without source in the material used here, so its changes are not included.
 
-**Status:** type-checked and unit-tested, not yet run in the game. Try it on a spare save first.
+**Status:** test build, not an official release. test1 ran in the game for about 17 minutes without a crash; the test2
+changes below are unit-tested only. Try it on a spare save first.
+
+## Changes in test2
+
+- Felling a tree or bush no longer breaks or loosens everything under its branches.
+- Hits reported by the game, and shouts, are handled on the next main-thread update instead of inside the event.
+- Debris is removed from the physics world it was created in, also after leaving an interior. Bodies that Havok has locked
+  are released once it lets go of them.
+- The sharpening wheel is protected like the other crafting stations.
+- An object whose mesh cannot be read no longer stays stuck as "pending"; the log says why it did not break.
+- Less logging while things break.
 
 ## Build
 

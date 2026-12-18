@@ -26,7 +26,7 @@ namespace Fluggegecheimen::Physics
         Geom::Vec3                  spawnPosSkyrim{};
 
         RE::hkpRigidBody*           rigidBody{ nullptr };
-        RE::bhkWorld*               bhkWorld{ nullptr };
+        RE::NiPointer<RE::bhkWorld> bhkWorld;  // the world the body was added to, kept alive until the body is out
         Engine::BuiltShardVisual    visual;
         RE::NiPointer<RE::NiNode>   parentNode;
 
@@ -43,6 +43,15 @@ namespace Fluggegecheimen::Physics
     {
         Engine::BuiltShardVisual visual;
         int                      framesRemaining{ 5 };
+    };
+
+    // A body Havok would not let go of yet (world locked). Havok queues the removal itself, so this mostly waits
+    // for that; asking again at once could queue the same body twice.
+    struct PendingBodyRemoval
+    {
+        RE::hkpRigidBody*           rigidBody{ nullptr };
+        RE::NiPointer<RE::bhkWorld> bhkWorld;
+        int                         framesWaiting{ 0 };
     };
 
     class ShardManager
@@ -99,11 +108,15 @@ namespace Fluggegecheimen::Physics
         ShardManager() = default;
 
         void RetireShardLocked(ActiveShard&& shard);
+        void RetryPendingRemovalsLocked();
         void EvictOldestDebrisIfNeededLocked(int maxActivePoolSize);
 
         mutable std::mutex mutex_;
         std::uint64_t nextShardId_{ 1 };
         std::vector<ActiveShard> shards_;
+        std::vector<PendingBodyRemoval> pendingRemovals_;
+        std::size_t retiredSinceLog_{ 0 };
+        std::size_t retiredOtherWorldSinceLog_{ 0 };
 
         std::mutex retireMutex_;
         std::vector<RetiredVisualBatch> retired_;

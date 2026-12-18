@@ -64,5 +64,9 @@ namespace Fluggegecheimen
             const ObjectDescriptor& desc,
             const Settings&         settings,
             const OverrideDatabase& overrides);
+
+        // Can other objects stand on this one? Not on a growing tree or bush: its bounds include the whole
+        // crown, so everything under the branches would count as standing on it.
+        [[nodiscard]] static bool CanSupportObjects(Geom::DestructibleKind kind, const std::string& modelPath);
     };
 }

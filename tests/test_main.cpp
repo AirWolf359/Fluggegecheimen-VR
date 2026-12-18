@@ -253,6 +253,13 @@ namespace
         auto blOvr = ovr;
         blOvr.blacklistedModels = { "clutter\\cart\\farmcart01.nif" };
         Check(!ObjectClassifier::Classify(cart, settings, blOvr).destructible, "Blacklisted model never breaks");
+
+        using Kind = Geom::DestructibleKind;
+        Check(!ObjectClassifier::CanSupportObjects(Kind::Tree, "Landscape\\Trees\\TreePineForest02.nif"), "Things under a tree do not stand on it");
+        Check(!ObjectClassifier::CanSupportObjects(Kind::Bush, "Landscape\\Plants\\PineShrub02.nif"), "Things under a bush do not stand on it");
+        Check(ObjectClassifier::CanSupportObjects(Kind::Tree, "architecture\\whiterun\\wrbuildings\\wrmarketstand02anim.nif"), "A market stall carries its goods");
+        Check(ObjectClassifier::CanSupportObjects(Kind::Tree, "Landscape\\Trees\\TreePineForestCutStump01.nif"), "A stump can carry things");
+        Check(ObjectClassifier::CanSupportObjects(Kind::Furniture, "Furniture\\Farm\\FarmTable01.nif"), "A table carries things");
     }
 
     void TestIniParsingRoundTrip()

@@ -257,6 +257,11 @@ namespace Fluggegecheimen
         meleeCooldown_ = 0.0f;
         pendingMeleeSweep_.store(false);
         pendingProjWindow_.store(false);
+        pendingShoutSweep_.store(false);
+        {
+            std::scoped_lock hitsLock(pendingHitsMutex_);
+            pendingHits_.clear();
+        }
         explosionScanAccumulator_ = 0.0f;
         activeProjWindowSec_ = 0.0f;
         projScanAccumulator_ = 0.0f;
@@ -323,7 +328,6 @@ namespace Fluggegecheimen
         }
 
         ImpactEvent ev{};
-        ev.targetRef = target;
         ev.hitPointWorld = ToGeom(target->GetPosition());
         if (a_event->cause) {
             ev.hitDirWorld = (ev.hitPointWorld - ToGeom(a_event->cause->GetPosition())).Normalized();
@@ -337,7 +341,8 @@ namespace Fluggegecheimen
                 ev.damage = ComputePlayerMeleeDamage(RE::PlayerCharacter::GetSingleton(), false);
             }
         }
-        DestructionController::GetSingleton().ProcessImpact(ev);
+        std::scoped_lock lock(pendingHitsMutex_);
+        pendingHits_.push_back({ target->CreateRefHandle(), ev });
         return RE::BSEventNotifyControl::kContinue;
     }
 
@@ -353,16 +358,31 @@ namespace Fluggegecheimen
             return RE::BSEventNotifyControl::kContinue;
         }
 
-        activeProjWindowSec_ = std::max(activeProjWindowSec_, 4.5f);
+        pendingProjWindow_.store(true);
 
         if (byPlayer && a_event->spell != 0) {
             if (const auto* spellForm = RE::TESForm::LookupByID<RE::SpellItem>(a_event->spell)) {
                 if (spellForm->GetSpellType() == RE::MagicSystem::SpellType::kVoicePower) {
-                    PerformShoutConeSweep(160.0f);
+                    pendingShoutSweep_.store(true);
                 }
             }
         }
         return RE::BSEventNotifyControl::kContinue;
+    }
+
+    void HitDetector::ProcessPendingHits()
+    {
+        std::vector<PendingHit> hits;
+        {
+            std::scoped_lock lock(pendingHitsMutex_);
+            hits.swap(pendingHits_);
+        }
+        for (auto& hit : hits) {
+            if (const auto ref = hit.target.get(); ref && ref->Get3D()) {
+                hit.impact.targetRef = ref.get();
+                DestructionController::GetSingleton().ProcessImpact(hit.impact);
+            }
+        }
     }
 
     void HitDetector::PollMainUpdate(float deltaSeconds)
@@ -373,6 +393,10 @@ namespace Fluggegecheimen
 #if defined(EXCLUSIVE_SKYRIM_VR)
         PollVRSwings(deltaSeconds);
 #endif
+        ProcessPendingHits();
+        if (pendingShoutSweep_.exchange(false)) {
+            PerformShoutConeSweep(160.0f);
+        }
         if (pendingMeleeSweep_.exchange(false) && meleeCooldown_ <= 0.0f) {
             meleeCooldown_ = 0.14f;
             PerformPlayerMeleeSweep();

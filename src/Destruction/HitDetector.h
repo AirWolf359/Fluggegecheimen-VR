@@ -10,6 +10,7 @@
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace Fluggegecheimen
 {
@@ -85,6 +86,7 @@ namespace Fluggegecheimen
     private:
         HitDetector() = default;
 
+        void ProcessPendingHits();
         void PerformPlayerMeleeSweep();
         void PerformShoutConeSweep(float forceMagnitude);
         void TrackAndSweepProjectiles(float deltaSeconds);
@@ -126,6 +128,15 @@ namespace Fluggegecheimen
         // Animation events can arrive off the main thread: they only raise these, PollMainUpdate acts on them
         std::atomic<bool> pendingMeleeSweep_{ false };
         std::atomic<bool> pendingProjWindow_{ false };
+        std::atomic<bool> pendingShoutSweep_{ false };
+        // Hit events can arrive while Havok is locked; breaking things then leaves bodies behind
+        struct PendingHit
+        {
+            RE::ObjectRefHandle target;
+            ImpactEvent         impact;  // targetRef is filled in from the handle when it is processed
+        };
+        std::mutex              pendingHitsMutex_;
+        std::vector<PendingHit> pendingHits_;
         float      explosionScanAccumulator_{ 0.0f };
         float      meleeCooldown_{ 0.0f };
         float      activeProjWindowSec_{ 0.0f };
