@@ -1,0 +1,53 @@
+# Fluggegecheimen for Skyrim VR
+
+Modified version of Fluggegecheimen 1.3.0 (GPL-3.0-or-later, by Alhimik), ported to Skyrim VR 1.4.15 in December 2026.
+Version 1.3.4 was released without source in the material used here, so its changes are not included.
+
+**Status:** type-checked and unit-tested, not yet run in the game. Try it on a spare save first.
+
+## Build
+
+**On GitHub (nothing to install):** put this folder's contents, including `.github`, in a new GitHub repository.
+Open its *Actions* tab, wait for *Build Skyrim VR DLL*, and download the `Fluggegecheimen-VR` artifact.
+
+**On Windows:** install Visual Studio 2022 (C++), CMake, git and a full vcpkg clone, set `VCPKG_ROOT`, run `build-vr.bat`.
+
+## Install
+
+Needs SKSEVR and the latest VR Address Library for SKSEVR. Install the built folder with your mod manager.
+Do not install the SE/AE `Fluggegecheimen.dll` next to it: both use the same file name.
+
+## First test
+
+1. Start the game and open `Documents\My Games\Skyrim VR\SKSE\Fluggegecheimen.log`. It should contain
+   `hooked MainUpdate` and `hooked BSGraphics::Renderer::End`.
+2. Load a spare save, draw a melee weapon and swing at a barrel. The log shows `Impact: ... src=vr-swing`.
+3. Shoot an arrow at a pot, then chop a small tree.
+
+| Problem | Try |
+| --- | --- |
+| Nothing in the log when you swing | lower `fVRSwingSpeed` (3 or 2.5) |
+| Things break from small movements | raise `fVRSwingSpeed` (5 to 6) |
+| The blade passes through before it counts | raise `fVRWeaponLengthScale` (1.2) |
+| Frame drops on big breaks | lower `iMaxShards`, `iMaxActiveShards`, `iMaxBranchPieces` |
+
+## Settings menu
+
+Ctrl+F11 opens it on the desktop mirror window, not in the headset; click that window first so it has focus.
+Or edit `SKSE\Plugins\Fluggegecheimen.ini` and load a save: the file is read again on every load.
+
+## What changed
+
+- **Separate VR DLL.** Structure layouts differ in VR. One DLL for all versions is refused at compile time: with
+  CommonLibSSE-NG v4.39.3 it would allocate scene nodes too small and read the wrong switch-node child.
+- **Addresses.** All in `src/Engine/Addresses.h`, with explicit VR offsets. Three are missing from the VR Address Library.
+- **Melee.** The original reacts to attack animations, which real swings do not play. `VRSwingTracker` follows both
+  controllers in room space (so walking and turning are not swings). One swing is one hit; faster swings hit harder.
+  One-handed and two-handed weapons, shields and fists count. Bows, staves and spells use the projectile code.
+- **Aiming.** Shouts and the object inspector start at the headset instead of a fixed eye height.
+- **Hand and weapon bodies.** Rays share the player's collision group, so they skip the hand and weapon bodies that
+  the game and HIGGS add.
+- **Removing debris.** `hkpWorld::removeEntity` is called with its real signature. The public CommonLib wrapper drops
+  one argument, and the 1.3.0 source does not compile against that library as published.
+- **VR defaults** (`Data/VR/Fluggegecheimen.ini`): no one-hit breaking, at most 96 pieces instead of 192, English menu,
+  ground craters off (their VR addresses have only one source).

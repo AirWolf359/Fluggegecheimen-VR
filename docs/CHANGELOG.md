@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0-vr1 (modified version, 2026-12-18)
+- Skyrim VR 1.4.15 build (`FLUGGEGECHEIMEN_VR`), with hits from real controller swings. See `VR_PORT.md`.
+- Built-in defaults now match the 1.3.4 INI: one-hit breaking off, English menu.
+- Havok body removal uses the function's real signature, so the source builds against the public CommonLibSSE-NG.
+
 ## 1.3.0
 - Project renamed from SkyFracture to **Fluggegecheimen**: Fluggegecheimen.dll, Fluggegecheimen.ini, Fluggegecheimen_overrides.json, Fluggegecheimen_blacklist.txt, Fluggegecheimen.log. Copy your old SkyFracture.ini to the new name to keep your settings; remove the old SkyFracture.dll.
 - Saves stay compatible (same co-save id 'SKFR').

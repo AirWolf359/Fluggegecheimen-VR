@@ -80,6 +80,8 @@ namespace Fluggegecheimen
             s.shardSelfCollideDelay = std::clamp(s.shardSelfCollideDelay, -1.0f, 10.0f);
             s.blacklistVK = std::clamp(s.blacklistVK, 0, 255);
             s.rockHitsToBreak = std::clamp(s.rockHitsToBreak, 1, 50);
+            s.vrSwingSpeed = std::clamp(s.vrSwingSpeed, 1.0f, 20.0f);
+            s.vrWeaponLengthScale = std::clamp(s.vrWeaponLengthScale, 0.25f, 3.0f);
             s.rockUnbreakableSize = std::clamp(s.rockUnbreakableSize, 30.0f, 100000.0f);
             s.rockFlakeSize = std::clamp(s.rockFlakeSize, 4.0f, 60.0f);
             s.healthMultiplier = std::clamp(s.healthMultiplier, 0.1f, 20.0f);
@@ -302,6 +304,10 @@ namespace Fluggegecheimen
                 else if (key == "fmaxobjectextent") parsed.maxObjectExtent = ParseFloat(val, parsed.maxObjectExtent);
                 else if (key == "fminobjectextent") parsed.minObjectExtent = ParseFloat(val, parsed.minObjectExtent);
 
+                else if (key == "bvrphysicalswings") parsed.vrPhysicalSwings = ParseBool(val, parsed.vrPhysicalSwings);
+                else if (key == "fvrswingspeed") parsed.vrSwingSpeed = ParseFloat(val, parsed.vrSwingSpeed);
+                else if (key == "fvrweaponlengthscale") parsed.vrWeaponLengthScale = ParseFloat(val, parsed.vrWeaponLengthScale);
+
                 else if (key == "imenuvk") parsed.menuVK = ParseInt(val, parsed.menuVK);
                 else if (key == "bmenurequireshift") parsed.menuRequireShift = ParseBool(val, parsed.menuRequireShift);
                 else if (key == "bmenurequirectrl") parsed.menuRequireCtrl = ParseBool(val, parsed.menuRequireCtrl);
@@ -359,6 +365,9 @@ namespace Fluggegecheimen
             const std::string val = Trim(std::string_view(t).substr(eq + 1));
 
             if (key == "benabled") parsed.enabled = ParseBool(val, parsed.enabled);
+            else if (key == "bvrphysicalswings") parsed.vrPhysicalSwings = ParseBool(val, parsed.vrPhysicalSwings);
+            else if (key == "fvrswingspeed") parsed.vrSwingSpeed = ParseFloat(val, parsed.vrSwingSpeed);
+            else if (key == "fvrweaponlengthscale") parsed.vrWeaponLengthScale = ParseFloat(val, parsed.vrWeaponLengthScale);
             else if (key == "iminshards") parsed.minShards = ParseInt(val, parsed.minShards);
             else if (key == "imaxshards") parsed.maxShards = ParseInt(val, parsed.maxShards);
             else if (key == "fhealthmultiplier") parsed.healthMultiplier = ParseFloat(val, parsed.healthMultiplier);
@@ -585,6 +594,10 @@ namespace Fluggegecheimen
             << "bProtectDisabledOrOwnedBed=" << b(s.protectDisabledOrOwnedBed) << "\n"
             << "fMaxObjectExtent=" << s.maxObjectExtent << "\n"
             << "fMinObjectExtent=" << s.minObjectExtent << "\n\n"
+            << "[VR]\n"
+            << "bVRPhysicalSwings=" << b(s.vrPhysicalSwings) << "\n"
+            << "fVRSwingSpeed=" << s.vrSwingSpeed << "\n"
+            << "fVRWeaponLengthScale=" << s.vrWeaponLengthScale << "\n\n"
             << "[UI]\n"
             << "iMenuVK=" << s.menuVK << "\n"
             << "iBlacklistVK=" << s.blacklistVK << "\n"

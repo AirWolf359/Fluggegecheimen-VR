@@ -3,6 +3,7 @@
 #include "Config/Config.h"
 #include "Destruction/DestructionController.h"
 #include "Destruction/PersistenceStore.h"
+#include "Engine/Addresses.h"
 #include "Engine/MeshExtractor.h"
 #include "Physics/ShardManager.h"
 #include "UI/Dx11ImGuiBackend.h"
@@ -182,14 +183,14 @@ namespace Fluggegecheimen::UI
 
     bool SettingsOverlay::InstallRenderHook()
     {
-        REL::Relocation<std::uintptr_t> target{ RELOCATION_ID(75461, 77246), 0x9 };
-        const auto opcode = *reinterpret_cast<const std::uint8_t*>(target.address());
+        const std::uintptr_t target = Addr::RendererEnd.address() + Addr::RendererEndCall();
+        const auto           opcode = *reinterpret_cast<const std::uint8_t*>(target);
         if (opcode != 0xE8) {
-            spdlog::warn("SettingsOverlay: unexpected opcode 0x{:02X} at Renderer::End+0x9; render hook skipped.", opcode);
+            spdlog::warn("SettingsOverlay: unexpected opcode 0x{:02X} at Renderer::End call site 0x{:X}; render hook skipped.", opcode, target);
             return false;
         }
-        EndFrameHook::orig = SKSE::GetTrampoline().write_call<5>(target.address(), EndFrameHook::thunk);
-        spdlog::info("SettingsOverlay: hooked BSGraphics::Renderer::End+0x9 (0x{:X}).", target.address());
+        EndFrameHook::orig = SKSE::GetTrampoline().write_call<5>(target, EndFrameHook::thunk);
+        spdlog::info("SettingsOverlay: hooked BSGraphics::Renderer::End call (0x{:X}).", target);
         return true;
     }
 
@@ -557,6 +558,12 @@ namespace Fluggegecheimen::UI
 
         ImGui::Columns(1);
         ImGui::Separator();
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        ImGui::Checkbox(Tr(ru, "VR: break objects with real swings", "VR: ломать взмахами контроллеров"), &g_editSettings.vrPhysicalSwings);
+        ImGui::SliderFloat(Tr(ru, "VR: swing speed needed", "VR: нужная скорость взмаха"), &g_editSettings.vrSwingSpeed, 1.0f, 12.0f, "%.1f m/s");
+        ImGui::SliderFloat(Tr(ru, "VR: weapon length", "VR: длина оружия"), &g_editSettings.vrWeaponLengthScale, 0.5f, 2.0f, "%.2fx");
+        ImGui::Separator();
+#endif
         ImGui::SliderFloat(Tr(ru, "Global HP Multiplier", "Общий множитель прочности"), &g_editSettings.healthMultiplier, 0.1f, 5.0f, "%.2fx");
         ImGui::TextDisabled("%s", Tr(ru, "Health before breaking (arrow ~50 dmg, melee ~25)", "Запас прочности до разрушения (стрела ~50 урона, удар ~25)"));
         ImGui::SliderFloat(Tr(ru, "Tree HP", "ХП деревьев"), &g_editSettings.treeHP, 1.0f, 1000.0f, "%.0f");

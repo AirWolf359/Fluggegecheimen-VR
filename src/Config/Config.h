@@ -26,7 +26,7 @@ namespace Fluggegecheimen
         bool  playerOnly{ false };
         bool  recursiveShardBreaking{ true };
         int   maxRecursionDepth{ 2 };
-        bool  oneHitBreak{ true };       // debug: any hit breaks the object at once (off = each object has its own health)
+        bool  oneHitBreak{ false };       // debug: any hit breaks the object at once (off = each object has its own health)
 
         // [Categories]
         bool  destroyTrees{ true };
@@ -122,12 +122,17 @@ namespace Fluggegecheimen
         float maxObjectExtent{ 1400.0f };
         float minObjectExtent{ 12.0f };
 
+        // [VR] (only used by the Skyrim VR build)
+        bool  vrPhysicalSwings{ true };       // swinging a controller with a drawn melee weapon or fist hits objects
+        float vrSwingSpeed{ 4.0f };           // weapon tip speed (m/s) that counts as a blow
+        float vrWeaponLengthScale{ 1.0f };    // reach of the weapon model
+
         // [UI]
         int   menuVK{ 122 };  // VK_F11
         bool  menuRequireShift{ false };
         bool  menuRequireCtrl{ true };
         bool  menuRequireAlt{ false };
-        int   language{ 1 };  // 0 = EN, 1 = RU
+        int   language{ 0 };  // 0 = EN, 1 = RU
         bool  debugOverlay{ false };
         int   blacklistVK{ 46 };  // VK_DELETE, used with Shift: blacklist the model under the crosshair
     };

@@ -97,7 +97,7 @@ namespace Fluggegecheimen::Physics
                 // memory, so wait until our node is the only owner.
                 bool stillReferenced = false;
                 if (b.visual.node) {
-                    for (auto& child : b.visual.node->children) {
+                    for (auto& child : b.visual.node->GetChildren()) {
                         if (child && child->GetRefCount() > 1) {
                             stillReferenced = true;
                             break;
@@ -113,7 +113,7 @@ namespace Fluggegecheimen::Physics
                 }
                 // Detach rendererData so ~BSTriShape never frees our manual BSGraphics::TriShape / D3D buffers.
                 if (b.visual.node) {
-                    for (auto& child : b.visual.node->children) {
+                    for (auto& child : b.visual.node->GetChildren()) {
                         if (child) {
                             if (auto* geom = child->AsGeometry()) {
                                 geom->GetGeometryRuntimeData().rendererData = nullptr;

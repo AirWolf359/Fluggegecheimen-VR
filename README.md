@@ -2,6 +2,8 @@
 
 GPL-3.0-or-later SKSE64 procedural 3D mesh destruction and tree felling plugin for **Skyrim SE 1.5.97** and **AE 1.6.1170** (single Address Library DLL, zero `.esp` required).
 
+**This copy is a modified version that adds a Skyrim VR 1.4.15 build.** See `docs/VR_PORT.md`.
+
 ## Features
 - **True Procedural 3D Geometry Slicing**: Reads live geometry (`BSGraphics::TriShape` CPU or D3D11 staging buffer), slices along impact-driven planes, closes open cut faces with planar-UV ear-triangulated caps, and spawns independent `BSTriShape` visuals backed by `hkpRigidBody` + `hkpBoxShape`.
 - **Tree Felling & Recursive Log Chopping**: Trees split cleanly near the axe/spell strike into a grounded static stump (`kFixed`) and a falling dynamic trunk (`kBoxInertia`) with topple torque; chopped trunks can be cut again into individual rolling logs and firewood.

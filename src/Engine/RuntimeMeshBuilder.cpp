@@ -1,5 +1,6 @@
 #include "Engine/RuntimeMeshBuilder.h"
 
+#include "Engine/Addresses.h"
 #include "Engine/MeshExtractor.h"
 
 #include <algorithm>
@@ -180,7 +181,7 @@ namespace Fluggegecheimen::Engine
         RE::BSTriShape* CreateBSTriShape()
         {
             using Fn = RE::BSTriShape* (*)();
-            static REL::Relocation<Fn> func{ RELOCATION_ID(69284, 70655) };
+            static REL::Relocation<Fn> func{ Addr::CreateBSTriShape };
             return func();
         }
     }
@@ -351,7 +352,7 @@ namespace Fluggegecheimen::Engine
             }
 
             shape->SetAppCulled(false);
-            shape->flags.set(
+            shape->GetFlags().set(
                 RE::NiAVObject::Flag::kSelectiveUpdate,
                 RE::NiAVObject::Flag::kSelectiveUpdateTransforms,
                 RE::NiAVObject::Flag::kSelectiveUpdateController);

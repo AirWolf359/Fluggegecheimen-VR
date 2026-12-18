@@ -178,7 +178,7 @@ namespace Fluggegecheimen::Engine
                 // A switch node (snow/LOD/state variants) draws only its active child: reading every child
                 // stacked all variants into the shards.
                 if (auto* sw = netimmerse_cast<RE::NiSwitchNode*>(obj)) {
-                    const auto& kids = node->children;
+                    const auto& kids = node->GetChildren();
                     if (sw->index >= 0 && static_cast<std::size_t>(sw->index) < kids.size()) {
                         const auto idx = static_cast<std::uint16_t>(sw->index);
                         if (kids[idx]) {
@@ -187,7 +187,7 @@ namespace Fluggegecheimen::Engine
                     }
                     return;
                 }
-                for (auto& child : node->children) {
+                for (auto& child : node->GetChildren()) {
                     if (child) {
                         CollectSubMeshesVisitor(child.get(), invRootWorld, outSources);
                     }

@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.23)
 project(
     Fluggegecheimen
     VERSION 1.3.0
-    DESCRIPTION "Procedural 3D mesh destruction and tree felling SKSE64 plugin for Skyrim SE/AE"
+    DESCRIPTION "Procedural 3D mesh destruction and tree felling SKSE64 plugin for Skyrim SE/AE/VR"
     LANGUAGES CXX RC
 )
 
@@ -19,11 +19,14 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(BUILD_TESTS "Build standalone C++23 geometry and rules unit tests" ON)
 option(FLUGGEGECHEIMEN_BUILD_PLUGIN "Build Fluggegecheimen SKSE DLL plugin" ON)
+# One DLL serves either SE/AE or VR, never both (see src/Engine/Addresses.h)
+option(FLUGGEGECHEIMEN_VR "Build for Skyrim VR 1.4.15 instead of SE 1.5.97 / AE 1.6.1170" OFF)
 
 set(COMMONLIB_SSE_FOLDER "" CACHE PATH "Path to MIT CommonLibSSE-NG")
 # Set COMMONLIB_SSE_FOLDER to a CommonLibSSE-NG v4.39.3 checkout; DEPLOY_DIR_* (optional) to MO2 mod folders
 set(DEPLOY_DIR_SE "" CACHE PATH "Skyrim SE 1.5.97 MO2 deploy directory")
 set(DEPLOY_DIR_AE "" CACHE PATH "Skyrim AE 1.6.1170 MO2 deploy directory")
+set(DEPLOY_DIR_VR "" CACHE PATH "Skyrim VR MO2 deploy directory")
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Version.h.in"
@@ -90,12 +93,18 @@ if(BUILD_TESTS)
 endif()
 
 # ---------------------------------------------------------------------------
-# SKSE64 Plugin DLL (CommonLibSSE-NG-mit SE 1.5.97 + AE 1.6.1170)
+# SKSE64 Plugin DLL (CommonLibSSE-NG v4.39.3: SE 1.5.97 + AE 1.6.1170, or VR 1.4.15)
 # ---------------------------------------------------------------------------
 if(FLUGGEGECHEIMEN_BUILD_PLUGIN)
-    set(ENABLE_SKYRIM_SE ON CACHE BOOL "" FORCE)
-    set(ENABLE_SKYRIM_AE ON CACHE BOOL "" FORCE)
-    set(ENABLE_SKYRIM_VR OFF CACHE BOOL "" FORCE)
+    if(FLUGGEGECHEIMEN_VR)
+        set(ENABLE_SKYRIM_SE OFF CACHE BOOL "" FORCE)
+        set(ENABLE_SKYRIM_AE OFF CACHE BOOL "" FORCE)
+        set(ENABLE_SKYRIM_VR ON CACHE BOOL "" FORCE)
+    else()
+        set(ENABLE_SKYRIM_SE ON CACHE BOOL "" FORCE)
+        set(ENABLE_SKYRIM_AE ON CACHE BOOL "" FORCE)
+        set(ENABLE_SKYRIM_VR OFF CACHE BOOL "" FORCE)
+    endif()
     set(SKSE_SUPPORT_XBYAK ON CACHE BOOL "" FORCE)
 
     # Save and restore BUILD_TESTS around CommonLibSSE-NG so its Catch2 tests aren't triggered
@@ -129,7 +138,9 @@ if(FLUGGEGECHEIMEN_BUILD_PLUGIN)
         src/Plugin.h
         src/Destruction/PersistenceStore.h
         src/Destruction/HitDetector.h
+        src/Destruction/VRSwingTracker.h
         src/Destruction/DestructionController.h
+        src/Engine/Addresses.h
         src/Engine/MeshExtractor.h
         src/Engine/RuntimeMeshBuilder.h
         src/Physics/HavokBridge.h
@@ -176,10 +187,16 @@ if(FLUGGEGECHEIMEN_BUILD_PLUGIN)
         )
     endif()
 
-    set(INI_SRC "${CMAKE_CURRENT_SOURCE_DIR}/Data/SKSE/Plugins/Fluggegecheimen.ini")
+    if(FLUGGEGECHEIMEN_VR)
+        set(INI_SRC "${CMAKE_CURRENT_SOURCE_DIR}/Data/VR/Fluggegecheimen.ini")
+        set(_deploy_dirs "${DEPLOY_DIR_VR}")
+    else()
+        set(INI_SRC "${CMAKE_CURRENT_SOURCE_DIR}/Data/SKSE/Plugins/Fluggegecheimen.ini")
+        set(_deploy_dirs "${DEPLOY_DIR_AE}" "${DEPLOY_DIR_SE}")
+    endif()
     set(OVR_SRC "${CMAKE_CURRENT_SOURCE_DIR}/Data/SKSE/Plugins/Fluggegecheimen_overrides.json")
 
-    foreach(_dir "${DEPLOY_DIR_AE}" "${DEPLOY_DIR_SE}")
+    foreach(_dir IN LISTS _deploy_dirs)
         get_filename_component(_mod_root "${_dir}/../.." ABSOLUTE)
         if(_dir AND (EXISTS "${_mod_root}/.." OR EXISTS "${_dir}"))
             add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD

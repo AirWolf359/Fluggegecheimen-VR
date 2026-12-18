@@ -1,4 +1,5 @@
 #include "Config/Config.h"
+#include "Destruction/VRSwingTracker.h"
 #include "Destruction/ObjectClassifier.h"
 #include "Geometry/BranchSplitter.h"
 #include "Geometry/FracturePlanner.h"
@@ -517,6 +518,74 @@ namespace
         params.branchBreak = false;
         Check(!FracturePlanner::PlanFracture(bush, params).empty(), "Bush plan still works with branch break off");
     }
+
+    // One hand moving along a straight line at a given tip speed; returns the number of strikes seen
+    struct SwingRun
+    {
+        Fluggegecheimen::VRSwingTracker tracker;
+        Vec3                            tip{ 0.0f, 80.0f, 100.0f };
+
+        Fluggegecheimen::VRSwingTracker::Frame Step(float metersPerSecond, float dt, float threshold)
+        {
+            tip.x += metersPerSecond * Fluggegecheimen::VRSwingTracker::kUnitsPerMeter * dt;
+            return tracker.Update({ tip.x * 0.2f, 0.0f, 100.0f }, tip, dt, threshold);
+        }
+    };
+
+    void TestVRSwingTracker()
+    {
+        for (const float hz : { 45.0f, 72.0f, 90.0f, 120.0f }) {
+            const float dt = 1.0f / hz;
+            SwingRun    slow{};
+            bool        any = false;
+            for (int i = 0; i < 60; ++i) {
+                any |= slow.Step(2.0f, dt, 4.0f).strike;
+            }
+            Check(!any, "VR: slow hand movement is not a swing");
+
+            SwingRun fast{};
+            int      strikes = 0;
+            for (int i = 0; i < 12; ++i) {
+                const auto f = fast.Step(7.0f, dt, 4.0f);
+                if (f.strike) {
+                    ++strikes;
+                    Check(std::abs(f.speed - 7.0f) < 0.1f, "VR: swing speed is measured in m/s at any frame rate");
+                    Check(f.dir.x > 0.99f, "VR: swing direction follows the weapon");
+                    fast.tracker.NotifyHit();
+                }
+            }
+            Check(strikes == 1, "VR: one swing hits once");
+            for (int i = 0; i < 6; ++i) {
+                fast.Step(0.5f, dt, 4.0f);
+            }
+            strikes = 0;
+            for (int i = 0; i < 12; ++i) {
+                if (fast.Step(7.0f, dt, 4.0f).strike) {
+                    ++strikes;
+                    fast.tracker.NotifyHit();
+                }
+            }
+            Check(strikes == 1, "VR: after slowing down the next swing hits again");
+        }
+
+        // Tracking lost for a moment: the hand jumps two metres in one frame, then rests
+        SwingRun jump{};
+        bool     any = false;
+        any |= jump.Step(0.2f, 1.0f / 90.0f, 4.0f).strike;
+        any |= jump.Step(180.0f, 1.0f / 90.0f, 4.0f).strike;
+        for (int i = 0; i < 10; ++i) {
+            any |= jump.Step(0.2f, 1.0f / 90.0f, 4.0f).strike;
+        }
+        Check(!any, "VR: a tracking jump is not a swing");
+
+        auto& cfg = Fluggegecheimen::Config::GetSingleton();
+        cfg.ResetToDefaults();
+        cfg.LoadFromIniString("bVRPhysicalSwings=false\nfVRSwingSpeed=6.5\nfVRWeaponLengthScale=99\n");
+        const auto s = cfg.GetSettings();
+        Check(!s.vrPhysicalSwings && std::abs(s.vrSwingSpeed - 6.5f) < 1e-4f, "VR settings are read from the INI");
+        Check(s.vrWeaponLengthScale <= 3.0f, "VR weapon length is clamped");
+        cfg.ResetToDefaults();
+    }
 }
 
 int main()
@@ -530,9 +599,10 @@ int main()
     TestRockChippingPreservesCoreAndSpawnsChips();
     TestBushClassificationAndZeroCollisionRules();
     TestBranchSplitBreaksBushIntoFronds();
+    TestVRSwingTracker();
 
     if (g_failures == 0) {
-        std::cout << "[FluggegecheimenTests] All 9 unit test suites PASSED.\n";
+        std::cout << "[FluggegecheimenTests] All 10 unit test suites PASSED.\n";
         return 0;
     }
     std::cerr << "[FluggegecheimenTests] FAILED suites: " << g_failures << "\n";

@@ -4,6 +4,7 @@
 #include "Destruction/DestructionController.h"
 #include "Destruction/HitDetector.h"
 #include "Destruction/PersistenceStore.h"
+#include "Engine/Addresses.h"
 #include "Engine/MeshExtractor.h"
 #include "Physics/ShardManager.h"
 #include "UI/SettingsOverlay.h"
@@ -79,8 +80,7 @@ namespace Fluggegecheimen
         SKSE::AllocTrampoline(128);
         auto& trampoline = SKSE::GetTrampoline();
 
-        REL::Relocation<std::uintptr_t> mainTarget{ RELOCATION_ID(35565, 36564) };
-        const std::uintptr_t mainCallSite = mainTarget.address() + REL::Relocate(0x748, 0xC26);
+        const std::uintptr_t mainCallSite = Addr::MainUpdate.address() + Addr::MainUpdateCall();
         const auto opcode = *reinterpret_cast<const std::uint8_t*>(mainCallSite);
         if (opcode != 0xE8) {
             spdlog::error("InstallHooks: unexpected opcode 0x{:02X} at MainUpdate callsite 0x{:X}.", opcode, mainCallSite);
@@ -108,6 +108,14 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
         runtimeVer.minor(),
         runtimeVer.patch(),
         runtimeVer.build());
+
+#if defined(EXCLUSIVE_SKYRIM_VR)
+    // This DLL is built for Skyrim VR only: every structure layout and address below is VR 1.4.15
+    if (runtimeVer != SKSE::RUNTIME_VR_1_4_15) {
+        spdlog::critical("This is the Skyrim VR build and needs Skyrim VR 1.4.15; not loading.");
+        return false;
+    }
+#endif
 
     Fluggegecheimen::PersistenceStore::GetSingleton().RegisterSerializationCallbacks();
 

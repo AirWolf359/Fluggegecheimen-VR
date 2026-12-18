@@ -1,5 +1,9 @@
 #pragma once
 
+#if defined(EXCLUSIVE_SKYRIM_VR)
+#    include "Destruction/VRSwingTracker.h"
+#endif
+
 #include "Geometry/Math3D.h"
 
 #include <cstdint>
@@ -35,6 +39,10 @@ namespace Fluggegecheimen
         void ResetTracking();
 
         [[nodiscard]] static Geom::Vec3 ComputePlayerAimDir(RE::PlayerCharacter* player) noexcept;
+        // Where the player looks from: the headset in VR, a fixed eye height otherwise
+        [[nodiscard]] static Geom::Vec3 ComputePlayerEyePos(RE::PlayerCharacter* player) noexcept;
+        // Direction from the eyes to what the player is attacking: towards the swung weapon in VR, else the aim direction
+        [[nodiscard]] Geom::Vec3 ComputePlayerAttackDir(RE::PlayerCharacter* player) const noexcept;
 
         bool FindZeroCollisionTargetAlongRay(
             RE::TESObjectREFR* rangeOrigin,
@@ -80,6 +88,20 @@ namespace Fluggegecheimen
         void PerformPlayerMeleeSweep();
         void PerformShoutConeSweep(float forceMagnitude);
         void TrackAndSweepProjectiles(float deltaSeconds);
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        void PollVRSwings(float deltaSeconds);
+        bool SweepVRWeapon(RE::PlayerCharacter* player, RE::bhkWorld* world, const Geom::Vec3& prevGrip, const Geom::Vec3& prevTip,
+                           const Geom::Vec3& grip, const Geom::Vec3& tip, const Geom::Vec3& dir, float damage, bool isBash);
+
+        struct VRHand
+        {
+            VRSwingTracker tracker;
+            RE::FormID     equipped{ 0 };
+        };
+        std::array<VRHand, 2> vrHands_{};  // 0 = right controller, 1 = left
+        Geom::Vec3            vrStrikePoint_{};
+        std::chrono::steady_clock::time_point vrStrikeTime_{};
+#endif
         bool CastSingleWorldRay(
             RE::bhkWorld*   world,
             const Geom::Vec3& fromWorld,

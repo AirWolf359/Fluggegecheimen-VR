@@ -1,0 +1,69 @@
+name: Build Skyrim VR DLL
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get CommonLibSSE-NG v4.39.3
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v4.39.3 --recurse-submodules --shallow-submodules https://github.com/alandtse/CommonLibVR "$env:RUNNER_TEMP\clib"
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Get vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg "$env:RUNNER_TEMP\vcpkg"
+          if ($LASTEXITCODE) { exit 1 }
+          git -C "$env:RUNNER_TEMP\vcpkg" checkout 00c5775211f45cd08b37fce0484b4cb940e422ab
+          if ($LASTEXITCODE) { exit 1 }
+          & "$env:RUNNER_TEMP\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Configure
+        shell: pwsh
+        env:
+          VCPKG_ROOT: ""
+        run: |
+          cmake -S . -B build-vr -G "Visual Studio 17 2022" -A x64 `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:RUNNER_TEMP\vcpkg\scripts\buildsystems\vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+            -DFLUGGEGECHEIMEN_VR=ON `
+            "-DCOMMONLIB_SSE_FOLDER=$env:RUNNER_TEMP\clib"
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build build-vr --config Release --parallel
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Unit tests
+        shell: pwsh
+        run: .\build-vr\Release\FluggegecheimenTests.exe
+
+      - name: Lay out the mod folder
+        shell: pwsh
+        run: |
+          $p = "package\SKSE\Plugins"
+          New-Item -ItemType Directory -Force $p, "package\Fluggegecheimen" | Out-Null
+          Copy-Item build-vr\Release\Fluggegecheimen.dll $p -ErrorAction Stop
+          Copy-Item Data\VR\Fluggegecheimen.ini $p -ErrorAction Stop
+          Copy-Item Data\SKSE\Plugins\Fluggegecheimen_overrides.json $p -ErrorAction Stop
+          Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.txt, docs\VR_PORT.md package\Fluggegecheimen -ErrorAction Stop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fluggegecheimen-VR
+          path: package
+          if-no-files-found: error

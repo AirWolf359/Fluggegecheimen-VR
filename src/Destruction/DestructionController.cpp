@@ -423,9 +423,8 @@ namespace Fluggegecheimen
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* pcell = player ? player->GetParentCell() : nullptr;
             if (pcell && pcell->GetbhkWorld()) {
-                const auto&      pp = player->GetPosition();
-                const Geom::Vec3 eye{ pp.x, pp.y, pp.z + (player->IsSneaking() ? 72.0f : 108.0f) };
-                const Geom::Vec3 aim = HitDetector::ComputePlayerAimDir(player);
+                const Geom::Vec3 eye = HitDetector::ComputePlayerEyePos(player);
+                const Geom::Vec3 aim = HitDetector::GetSingleton().ComputePlayerAttackDir(player);
                 ImpactEvent probe{};
                 if (HitDetector::GetSingleton().CastWorldOrBushRay(pcell->GetbhkWorld(), player, eye + aim * 12.0f, eye + aim * 8000.0f,
                                                                    probe, 0.0f, true, false)) {
@@ -1200,9 +1199,7 @@ namespace Fluggegecheimen
         }
         if (!targetRef) {
             if (auto* cell = player->GetParentCell(); cell && cell->GetbhkWorld()) {
-                const float eyeZ = player->IsSneaking() ? 72.0f : 108.0f;
-                const auto& ppos = player->GetPosition();
-                const Geom::Vec3 pos{ ppos.x, ppos.y, ppos.z + eyeZ };
+                const Geom::Vec3 pos = HitDetector::ComputePlayerEyePos(player);
                 const Geom::Vec3 aim = HitDetector::ComputePlayerAimDir(player);
                 ImpactEvent probe{};
                 bool zeroCol = false;

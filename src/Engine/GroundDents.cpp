@@ -1,5 +1,6 @@
 #include "Engine/GroundDents.h"
 
+#include "Engine/Addresses.h"
 #include "Geometry/MeshDent.h"
 
 #include <d3d11.h>
@@ -68,8 +69,8 @@ namespace Fluggegecheimen::Engine
                 return r->rawIndexData;
             }
             const auto& counts = geom->GetTrishapeRuntimeData();
-            const REL::Relocation<std::uintptr_t*>        sharedBuffer{ REL::RelocationID(514769, 400927) };
-            const REL::Relocation<const std::uint16_t**> sharedIndices{ REL::RelocationID(514770, 400928) };
+            const REL::Relocation<std::uintptr_t*>        sharedBuffer{ Addr::LandSharedIndexBuffer };
+            const REL::Relocation<const std::uint16_t**> sharedIndices{ Addr::LandSharedIndices };
             const auto wrapper = *sharedBuffer;
             if (counts.vertexCount != 289 || counts.triangleCount != 512 || !wrapper ||
                 *reinterpret_cast<void**>(wrapper) != reinterpret_cast<void*>(r->indexBuffer) || !*sharedIndices) {
@@ -81,7 +82,7 @@ namespace Fluggegecheimen::Engine
         RE::BSTriShape* CreateBSTriShape()
         {
             using Fn = RE::BSTriShape* (*)();
-            static REL::Relocation<Fn> func{ RELOCATION_ID(69284, 70655) };
+            static REL::Relocation<Fn> func{ Addr::CreateBSTriShape };
             return func();
         }
     }

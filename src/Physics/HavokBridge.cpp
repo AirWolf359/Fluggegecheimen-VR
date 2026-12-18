@@ -1,5 +1,7 @@
 #include "Physics/HavokBridge.h"
 
+#include "Engine/Addresses.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -22,7 +24,7 @@ namespace Fluggegecheimen::Physics
             std::memset(raw, 0, 0x40);
 
             using CtorBoxShapeFn = RE::hkpBoxShape* (*)(void*, const RE::hkVector4&, float);
-            static REL::Relocation<CtorBoxShapeFn> ctor{ RELOCATION_ID(59603, 60287) };
+            static REL::Relocation<CtorBoxShapeFn> ctor{ Addr::hkpBoxShape_ctor };
             auto* shape = ctor(raw, halfExtents, convexRadius);
             if (shape) {
                 // Ctor sets 0xFFFF in memSizeAndFlags; stamp 0x40 so Havok Heap::BlockFree releases it cleanly.
@@ -44,7 +46,7 @@ namespace Fluggegecheimen::Physics
                 }
             }
             if (auto* node = obj->AsNode()) {
-                for (auto& child : node->children) {
+                for (auto& child : node->GetChildren()) {
                     if (child) {
                         ClearRefCollisionVisitor(child.get());
                     }
@@ -144,7 +146,7 @@ namespace Fluggegecheimen::Physics
         HkpRigidBodyCinfo cinfo{};
         std::memset(&cinfo, 0, sizeof(cinfo));
         using CtorCinfoFn = void (*)(HkpRigidBodyCinfo*);
-        static REL::Relocation<CtorCinfoFn> ctorCinfo{ RELOCATION_ID(60893, 61755) };
+        static REL::Relocation<CtorCinfoFn> ctorCinfo{ Addr::hkpRigidBodyCinfo_ctor };
         ctorCinfo(&cinfo);
 
         cinfo.shape = boxShape;
@@ -205,7 +207,7 @@ namespace Fluggegecheimen::Physics
         *reinterpret_cast<std::uint16_t*>(static_cast<std::uint8_t*>(rbMem) + 8) = 0x2D0;
 
         using CtorRigidBodyFn = RE::hkpRigidBody* (*)(void*, const HkpRigidBodyCinfo*);
-        static REL::Relocation<CtorRigidBodyFn> ctorRb{ RELOCATION_ID(60132, 60887) };
+        static REL::Relocation<CtorRigidBodyFn> ctorRb{ Addr::hkpRigidBody_ctor };
         RE::hkpRigidBody* rb = ctorRb(rbMem, &cinfo);
 
         // hkpRigidBody took ownership reference to boxShape
@@ -224,13 +226,13 @@ namespace Fluggegecheimen::Physics
         }
         RE::BSWriteLockGuard locker(bhkWorld->worldLock);
         using AddEntityFn = RE::hkpEntity* (*)(RE::hkpWorld*, RE::hkpEntity*, std::uint32_t);
-        static REL::Relocation<AddEntityFn> addEntity{ RELOCATION_ID(60492, 61304) };
+        static REL::Relocation<AddEntityFn> addEntity{ Addr::hkpWorld_addEntity };
         const bool isFixed = (rb->motion.type == RE::hkpMotion::MotionType::kFixed);
         // HK_ENTITY_ACTIVATION_DO_NOT_ACTIVATE = 0, DO_ACTIVATE = 1
         addEntity(hkWorld, rb, isFixed ? 0u : 1u);
         if (!isFixed) {
             using ActivateFn = void (*)(RE::hkpEntity*);
-            static REL::Relocation<ActivateFn> activateEntity{ RELOCATION_ID(60096, 60849) };
+            static REL::Relocation<ActivateFn> activateEntity{ Addr::hkpEntity_activate };
             activateEntity(rb);
         }
         return true;
@@ -249,7 +251,12 @@ namespace Fluggegecheimen::Physics
             return false;
         }
         RE::BSWriteLockGuard locker(bhkWorld->worldLock);
-        const bool removed = hkWorld->RemoveEntity(rb);
+        // Called directly: it returns hkBool through a hidden pointer (second argument), which CommonLibSSE-NG's
+        // own RemoveEntity(entity) wrapper leaves out, so the engine would get the arguments shifted by one.
+        using RemoveEntityFn = bool* (*)(RE::hkpWorld*, bool*, RE::hkpEntity*);
+        static REL::Relocation<RemoveEntityFn> removeEntity{ Addr::hkpWorld_removeEntity };
+        bool removed = false;
+        removeEntity(hkWorld, &removed, rb);
         if (!removed) {
             spdlog::warn(
                 "HavokBridge::RemoveRigidBodyFromWorld deferred by Havok critical lock (rb=0x{:X}, world=0x{:X}).",
@@ -266,7 +273,7 @@ namespace Fluggegecheimen::Physics
         }
         RE::BSWriteLockGuard locker(bhkWorld->worldLock);
         using ActivateFn = void (*)(RE::hkpEntity*);
-        static REL::Relocation<ActivateFn> activateEntity{ RELOCATION_ID(60096, 60849) };
+        static REL::Relocation<ActivateFn> activateEntity{ Addr::hkpEntity_activate };
         activateEntity(rb);
     }
 

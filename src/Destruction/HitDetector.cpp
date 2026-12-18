@@ -18,8 +18,25 @@ namespace Fluggegecheimen
             return { p.x, p.y, p.z };
         }
 
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        const RE::NiNode* GetHmdNode(RE::PlayerCharacter* player) noexcept
+        {
+            const auto* nodes = player ? player->GetVRNodeData() : nullptr;
+            return nodes ? nodes->HmdNode.get() : nullptr;
+        }
+#endif
+
         Geom::Vec3 GetPlayerAimDir(RE::PlayerCharacter* player) noexcept
         {
+#if defined(EXCLUSIVE_SKYRIM_VR)
+            if (const auto* hmd = GetHmdNode(player)) {
+                const auto       fwd = hmd->world.rotate.GetVectorY();
+                const Geom::Vec3 v{ fwd.x, fwd.y, fwd.z };
+                if (v.IsFinite() && v.LengthSq() > 1e-4f) {
+                    return v.Normalized();
+                }
+            }
+#endif
             if (const auto* cam = RE::PlayerCamera::GetSingleton(); cam && cam->cameraRoot) {
                 // In Skyrim NiCamera/PlayerCamera world matrix, column 1 (Y axis) points forward
                 const auto forward = cam->cameraRoot->world.rotate.GetVectorY();
@@ -56,6 +73,164 @@ namespace Fluggegecheimen
         }
     }
 
+#if defined(EXCLUSIVE_SKYRIM_VR)
+    namespace
+    {
+        struct VRWeapon
+        {
+            bool              valid{ false };
+            bool              bash{ false };
+            float             damage{ 0.0f };
+            RE::FormID        form{ 0 };
+            const RE::NiNode* node{ nullptr };  // grip; its Y axis points along the weapon
+            float             length{ 0.0f };
+        };
+
+        // What this controller can strike with. Bows, staves, spells and torches are left out.
+        VRWeapon GetVRWeapon(RE::PlayerCharacter* player, const RE::VR_NODE_DATA& nodes, bool isLeft)
+        {
+            VRWeapon   out{};
+            const bool offhand = isLeft != RE::BSOpenVRControllerDevice::IsLeftHandedMode();
+            const auto* mainForm = player->GetEquippedObject(false);
+            const auto* mainWeap = mainForm ? mainForm->As<RE::TESObjectWEAP>() : nullptr;
+            if (offhand && mainWeap) {
+                switch (mainWeap->GetWeaponType()) {
+                case RE::WEAPON_TYPE::kTwoHandSword:
+                case RE::WEAPON_TYPE::kTwoHandAxe:
+                case RE::WEAPON_TYPE::kBow:
+                case RE::WEAPON_TYPE::kCrossbow:
+                    return out;  // this hand only supports the weapon in the other one
+                default:
+                    break;
+                }
+            }
+            const auto* form = offhand ? player->GetEquippedObject(true) : mainForm;
+            const auto* weap = form ? form->As<RE::TESObjectWEAP>() : nullptr;
+            out.form = form ? form->GetFormID() : 0;
+            out.node = isLeft ? nodes.LeftMeleeWeaponOffsetNode.get() : nodes.RightMeleeWeaponOffsetNode.get();
+
+            if (!form || (weap && weap->GetWeaponType() == RE::WEAPON_TYPE::kHandToHandMelee)) {
+                out.length = 10.0f;
+                out.damage = 12.0f;
+            } else if (weap) {
+                const auto type = weap->GetWeaponType();
+                if (type == RE::WEAPON_TYPE::kBow || type == RE::WEAPON_TYPE::kCrossbow || type == RE::WEAPON_TYPE::kStaff) {
+                    return out;
+                }
+                // Weapon models start at the grip and run along +Y; fall back to a sword if the form has no bounds
+                const float modelLength = static_cast<float>(weap->boundData.boundMax.y);
+                out.length = modelLength > 5.0f ? std::clamp(modelLength, 20.0f, 160.0f) : 75.0f;
+                out.damage = std::max(static_cast<float>(weap->attackDamage), 10.0f);
+                if (type == RE::WEAPON_TYPE::kTwoHandAxe || type == RE::WEAPON_TYPE::kTwoHandSword) {
+                    out.damage *= 1.45f;
+                }
+            } else if (form->Is(RE::FormType::Armor)) {
+                out.node = isLeft ? nodes.LeftShieldOffsetNode.get() : nodes.RightShieldOffsetNode.get();
+                out.length = 10.0f;
+                out.damage = 15.0f;
+                out.bash = true;
+            } else {
+                return out;
+            }
+            out.valid = out.node != nullptr;
+            return out;
+        }
+    }
+
+    void HitDetector::PollVRSwings(float deltaSeconds)
+    {
+        const auto settings = Config::GetSingleton().GetSettings();
+        auto*      player = RE::PlayerCharacter::GetSingleton();
+        auto*      ui = RE::UI::GetSingleton();
+        auto*      nodes = player ? player->GetVRNodeData() : nullptr;
+        auto*      cell = player ? player->GetParentCell() : nullptr;
+        auto*      world = cell ? cell->GetbhkWorld() : nullptr;
+        if (!settings.enabled || !settings.vrPhysicalSwings || !nodes || !nodes->RoomNode || !world || !player->Get3D() ||
+            !ui || ui->GameIsPaused() || !player->AsActorState() || !player->AsActorState()->IsWeaponDrawn()) {
+            for (auto& hand : vrHands_) {
+                hand.tracker.Reset();
+            }
+            return;
+        }
+
+        const RE::NiTransform room = nodes->RoomNode->world;
+        const RE::NiTransform toRoom = room.Invert();
+        const auto            ToWorld = [&room](const Geom::Vec3& p) { return ToGeom(room * RE::NiPoint3{ p.x, p.y, p.z }); };
+
+        for (std::size_t i = 0; i < vrHands_.size(); ++i) {
+            auto&          hand = vrHands_[i];
+            const VRWeapon weapon = GetVRWeapon(player, *nodes, i == 1);
+            if (!weapon.valid || weapon.form != hand.equipped) {
+                hand.tracker.Reset();
+                hand.equipped = weapon.form;
+                if (!weapon.valid) {
+                    continue;
+                }
+            }
+
+            const auto&        tf = weapon.node->world;
+            const RE::NiPoint3 forward = tf.rotate.GetVectorY();
+            const RE::NiPoint3 gripNi = tf.translate;
+            const RE::NiPoint3 tipNi = gripNi + forward * (weapon.length * tf.scale * settings.vrWeaponLengthScale);
+            const Geom::Vec3   grip = ToGeom(gripNi);
+            const Geom::Vec3   tip = ToGeom(tipNi);
+
+            const auto frame = hand.tracker.Update(ToGeom(toRoom * gripNi), ToGeom(toRoom * tipNi), deltaSeconds, settings.vrSwingSpeed);
+            if (!frame.valid) {
+                continue;
+            }
+            if (frame.speed >= settings.vrSwingSpeed * 0.5f) {
+                vrStrikePoint_ = Geom::Lerp(grip, tip, 0.7f);
+                vrStrikeTime_ = std::chrono::steady_clock::now();
+            }
+            if (!frame.strike) {
+                continue;
+            }
+
+            const Geom::Vec3 dir = ToGeom(room.rotate * RE::NiPoint3{ frame.dir.x, frame.dir.y, frame.dir.z }).Normalized();
+            const float      damage = std::clamp(weapon.damage * std::clamp(frame.speed / settings.vrSwingSpeed, 1.0f, 1.75f), 10.0f, 350.0f);
+            // Last frame's positions are re-placed with this frame's room, so moving or turning adds no sweep
+            if (SweepVRWeapon(player, world, ToWorld(frame.prevGrip), ToWorld(frame.prevTip), grip, tip, dir, damage, weapon.bash)) {
+                hand.tracker.NotifyHit();
+            }
+        }
+    }
+
+    bool HitDetector::SweepVRWeapon(RE::PlayerCharacter* player, RE::bhkWorld* world, const Geom::Vec3& prevGrip, const Geom::Vec3& prevTip,
+                                    const Geom::Vec3& grip, const Geom::Vec3& tip, const Geom::Vec3& dir, float damage, bool isBash)
+    {
+        auto& controller = DestructionController::GetSingleton();
+        const auto TryHit = [&](ImpactEvent& impact) {
+            if (!impact.targetShardBody && !(impact.targetRef && controller.ClassifyReference(impact.targetRef).destructible)) {
+                return false;
+            }
+            impact.hitDirWorld = dir;  // objects break along the swing, not along the probing ray
+            impact.source = isBash ? "vr-bash" : "vr-swing";
+            controller.ProcessImpact(impact);
+            return true;
+        };
+
+        // Along the weapon first (gives the entry point when the blade is already inside), then the path its points took
+        {
+            ImpactEvent impact{};
+            if (CastSingleWorldRay(world, grip, grip + (tip - grip) * 1.08f, impact, damage, true, false) && TryHit(impact)) {
+                return true;
+            }
+        }
+        for (const float t : { 1.0f, 0.7f, 0.4f }) {
+            ImpactEvent      impact{};
+            const Geom::Vec3 from = Geom::Lerp(prevGrip, prevTip, t) - dir * 4.0f;
+            const Geom::Vec3 to = Geom::Lerp(grip, tip, t) + dir * 8.0f;
+            if (CastSingleWorldRay(world, from, to, impact, damage, true, false) && TryHit(impact)) {
+                return true;
+            }
+        }
+        // Bushes have no collision. This walks the loaded references, so only one ray per frame does it.
+        ImpactEvent impact{};
+        return FindZeroCollisionTargetAlongRay(player, grip, grip + (tip - grip) * 1.08f, 1.0f, impact, damage, true, false) && TryHit(impact);
+    }
+#endif
+
     HitDetector& HitDetector::GetSingleton()
     {
         static HitDetector instance;
@@ -87,6 +262,11 @@ namespace Fluggegecheimen
         projScanAccumulator_ = 0.0f;
         trackedProjectiles_.clear();
         seenExplosions_.clear();
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        for (auto& hand : vrHands_) {
+            hand.tracker.Reset();
+        }
+#endif
     }
 
     RE::BSEventNotifyControl HitDetector::ProcessEvent(
@@ -102,6 +282,13 @@ namespace Fluggegecheimen
                               tag == "bashRelease");
         // Breaking objects touches Havok, the scene graph and forms: done on the main thread in PollMainUpdate.
         if (isSwing) {
+#if defined(EXCLUSIVE_SKYRIM_VR)
+            // Some VR combat mods play attack animations; the swing itself is tracked from the controllers, and a
+            // sweep from the headset would break whatever the player happens to look at.
+            if (Config::GetSingleton().GetSettings().vrPhysicalSwings) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+#endif
             pendingMeleeSweep_.store(true);
         } else if (tag == "BowRelease") {
             pendingProjWindow_.store(true);
@@ -183,6 +370,9 @@ namespace Fluggegecheimen
         if (meleeCooldown_ > 0.0f) {
             meleeCooldown_ = std::max(0.0f, meleeCooldown_ - deltaSeconds);
         }
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        PollVRSwings(deltaSeconds);
+#endif
         if (pendingMeleeSweep_.exchange(false) && meleeCooldown_ <= 0.0f) {
             meleeCooldown_ = 0.14f;
             PerformPlayerMeleeSweep();
@@ -224,6 +414,32 @@ namespace Fluggegecheimen
         return GetPlayerAimDir(player);
     }
 
+    Geom::Vec3 HitDetector::ComputePlayerEyePos(RE::PlayerCharacter* player) noexcept
+    {
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        if (const auto* hmd = GetHmdNode(player)) {
+            const Geom::Vec3 p = ToGeom(hmd->world.translate);
+            if (p.IsFinite()) {
+                return p;
+            }
+        }
+#endif
+        return ToGeom(player->GetPosition()) + Geom::Vec3{ 0.0f, 0.0f, player->IsSneaking() ? 72.0f : 108.0f };
+    }
+
+    Geom::Vec3 HitDetector::ComputePlayerAttackDir(RE::PlayerCharacter* player) const noexcept
+    {
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        if (std::chrono::steady_clock::now() - vrStrikeTime_ < std::chrono::milliseconds(250)) {
+            const Geom::Vec3 d = vrStrikePoint_ - ComputePlayerEyePos(player);
+            if (d.LengthSq() > 1.0f) {
+                return d.Normalized();
+            }
+        }
+#endif
+        return GetPlayerAimDir(player);
+    }
+
     bool HitDetector::CastSingleWorldRay(
         RE::bhkWorld*     world,
         const Geom::Vec3& fromWorld,
@@ -251,6 +467,15 @@ namespace Fluggegecheimen
         input.to = RE::hkVector4(toWorld.x * scale, toWorld.y * scale, toWorld.z * scale, 0.0f);
         input.enableShapeCollectionFilter = true;
         input.filterInfo.SetCollisionLayer(RE::COL_LAYER::kWeapon);
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        // Share the player's collision group, so the ray passes the player's own body and the hand and weapon
+        // bodies (the game's, and those of HIGGS) that sit right where a swing starts.
+        if (auto* player = RE::PlayerCharacter::GetSingleton(); isPlayerCause && player && player->Get3D()) {
+            RE::CFilter playerFilter{};
+            player->GetCollisionFilterInfo(playerFilter);
+            input.filterInfo.SetSystemGroup(playerFilter.GetSystemGroup());
+        }
+#endif
 
         RE::hkpWorldRayCastOutput output{};
         {
@@ -539,8 +764,7 @@ namespace Fluggegecheimen
             up = -up;
         }
 
-        const float eyeZ = player->IsSneaking() ? 72.0f : 108.0f;
-        const Geom::Vec3 eyePos = ToGeom(player->GetPosition()) + Geom::Vec3{ 0.0f, 0.0f, eyeZ };
+        const Geom::Vec3 eyePos = ComputePlayerEyePos(player);
 
         float reach = 155.0f;
         if (const auto* weap = player->GetEquippedObject(false) ? player->GetEquippedObject(false)->As<RE::TESObjectWEAP>() : nullptr) {
@@ -592,7 +816,11 @@ namespace Fluggegecheimen
         const Geom::Vec3 aim = GetPlayerAimDir(player);
         Geom::Vec3 right, up;
         Geom::BuildOrthonormalBasis(aim, right, up);
+#if defined(EXCLUSIVE_SKYRIM_VR)
+        const Geom::Vec3 origin = ComputePlayerEyePos(player);
+#else
         const Geom::Vec3 origin = ToGeom(player->GetPosition()) + Geom::Vec3{ 0.0f, 0.0f, 105.0f };
+#endif
 
         std::unordered_set<RE::FormID> hitRefs;
         std::unordered_set<RE::hkpRigidBody*> hitBodies;
