@@ -3,8 +3,18 @@
 Modified version of Fluggegecheimen 1.3.0 (GPL-3.0-or-later, by Alhimik), ported to Skyrim VR 1.4.15 in December 2026.
 Version 1.3.4 was released without source in the material used here, so its changes are not included.
 
-**Status:** test build, not an official release. test1 ran in the game for about 17 minutes without a crash; the test2
-changes below are unit-tested only. Try it on a spare save first.
+**Status:** test build, not an official release. test1 ran in the game for about 17 minutes without a crash; test2 for
+about 9 minutes. The test3 changes below are not tested in the game yet. Try it on a spare save first.
+
+## Changes in test3
+
+All three are bugs in the original 1.3.0 code:
+
+- Every object had 50 HP, whatever the settings said. The HP settings and health scales now work: trees take more hits,
+  pottery and bushes break at once.
+- Furniture was treated as pottery, because "furniture" contains "urn".
+- In interiors divided into rooms (Dragonsreach), broken pieces were attached outside the rooms and not drawn. They now
+  go where the object was. The `fractured` log line shows the node as `parent=`.
 
 ## Changes in test2
 

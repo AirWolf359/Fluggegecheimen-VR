@@ -219,6 +219,17 @@ namespace Fluggegecheimen::Physics
         return false;
     }
 
+    RE::NiPointer<RE::NiNode> ShardManager::GetShardParent(std::uint64_t shardId) const
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& s : shards_) {
+            if (s.id == shardId) {
+                return s.parentNode;
+            }
+        }
+        return nullptr;
+    }
+
     bool ShardManager::ApplyShardDamage(std::uint64_t shardId, float damage, bool& outShouldSplit)
     {
         outShouldSplit = false;

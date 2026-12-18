@@ -255,6 +255,22 @@ namespace
         Check(!ObjectClassifier::Classify(cart, settings, blOvr).destructible, "Blacklisted model never breaks");
 
         using Kind = Geom::DestructibleKind;
+        // "furniture" contains "urn": furniture must not become pottery, through the rules or without them
+        OverrideDatabase potteryOvr{};
+        potteryOvr.rules.push_back({ "urn|pot|vase", DestructibleKind::Pottery, 0.4f });
+        ObjectDescriptor noble{};
+        noble.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        noble.diagonalExtent = 120.0f;
+        for (const char* model : { "Furniture\\Noble\\NobleChair02.nif", "Hylios\\furniture\\Noble\\NobleConsole02.nif" }) {
+            noble.modelPath = model;
+            Check(ObjectClassifier::Classify(noble, settings, potteryOvr).kind == DestructibleKind::Furniture, "Furniture is not pottery (rules)");
+            Check(ObjectClassifier::Classify(noble, settings, OverrideDatabase{}).kind == DestructibleKind::Furniture, "Furniture is not pottery (built-in)");
+        }
+        noble.modelPath = "DLC02\\Clutter\\DLC2DarkElfUrn01.nif";
+        Check(ObjectClassifier::Classify(noble, settings, potteryOvr).kind == DestructibleKind::Pottery, "An urn is still pottery");
+        noble.modelPath = "Furniture\\Urn01.nif";
+        Check(ObjectClassifier::Classify(noble, settings, potteryOvr).kind == DestructibleKind::Pottery, "An urn in the furniture folder is pottery");
+
         Check(!ObjectClassifier::CanSupportObjects(Kind::Tree, "Landscape\\Trees\\TreePineForest02.nif"), "Things under a tree do not stand on it");
         Check(!ObjectClassifier::CanSupportObjects(Kind::Bush, "Landscape\\Plants\\PineShrub02.nif"), "Things under a bush do not stand on it");
         Check(ObjectClassifier::CanSupportObjects(Kind::Tree, "architecture\\whiterun\\wrbuildings\\wrmarketstand02anim.nif"), "A market stall carries its goods");

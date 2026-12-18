@@ -76,6 +76,7 @@ namespace Fluggegecheimen::Physics
             std::uint64_t&           outShardId,
             RE::hkpRigidBody*&       outBody);
         bool TryFindShardByNode(const RE::NiAVObject* obj, std::uint64_t& outShardId);
+        [[nodiscard]] RE::NiPointer<RE::NiNode> GetShardParent(std::uint64_t shardId) const;
         bool TryCopyShardSnapshot(
             std::uint64_t           shardId,
             Geom::RawMesh&          outMesh,

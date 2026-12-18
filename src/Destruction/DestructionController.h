@@ -125,7 +125,8 @@ namespace Fluggegecheimen
             const RE::NiTransform& worldTransform,
             const Geom::Vec3&      hitPointWorld,
             const Geom::Vec3&      hitDirWorld,
-            float                  impactScale);
+            float                  impactScale,
+            RE::NiNode*            sourceParent);
 
         std::size_t SpawnPlannedShards(
             ID3D11Device*                        device,
@@ -150,8 +151,9 @@ namespace Fluggegecheimen
 
         struct RefHealthState
         {
-            float currentHp{ 50.0f };
-            float maxHp{ 50.0f };
+            // 0 = not hit yet; the first hit fills in the object's real HP
+            float currentHp{ 0.0f };
+            float maxHp{ 0.0f };
             std::chrono::steady_clock::time_point lastHit{};
         };
 

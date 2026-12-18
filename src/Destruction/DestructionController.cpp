@@ -47,6 +47,17 @@ namespace Fluggegecheimen
         {
             if (cell) {
                 if (auto* ld = cell->GetRuntimeData().loadedData; ld && ld->cell3D) {
+                    // Interiors split into rooms only draw what hangs under a visible room (or is otherwise known to
+                    // the portal graph). Pieces put straight under the cell were never drawn there, so they go
+                    // where the object itself was.
+                    if (ld->portalGraph && !ld->portalGraph->rooms.empty() && fallbackObj && fallbackObj->parent) {
+                        for (auto* node = fallbackObj->parent; node; node = node->parent) {
+                            if (netimmerse_cast<RE::BSMultiBoundRoom*>(node)) {
+                                return node;
+                            }
+                        }
+                        return fallbackObj->parent;
+                    }
                     return ld->cell3D.get();
                 }
             }
@@ -322,6 +333,7 @@ namespace Fluggegecheimen
             }
         }
 
+        const RE::NiPointer<RE::NiNode> shardParent = Physics::ShardManager::GetSingleton().GetShardParent(shardId);
         Physics::ShardManager::GetSingleton().RemoveShard(shardId);
 
         const float impScale = impact.isExplosion ? settings.explosionImpulseMultiplier : settings.impulseMultiplier;
@@ -336,7 +348,8 @@ namespace Fluggegecheimen
             worldTf,
             impact.hitPointWorld,
             impact.hitDirWorld,
-            impScale);
+            impScale,
+            shardParent.get());
     }
 
     void DestructionController::HandleRefImpact(const ImpactEvent& impact)
@@ -777,12 +790,14 @@ namespace Fluggegecheimen
         const float stumpCutZ = hasStump ? fparams.hitPointLocal.z : 0.0f;
 
         spdlog::info(
-            "DestructionController: fractured ref=0x{:08X} (kind={}, planned={}, spawned={}, stump={}).",
+            "DestructionController: fractured ref=0x{:08X} (kind={}, planned={}, spawned={}, stump={}, parent={} '{}').",
             job.refFormID,
             static_cast<int>(job.kind),
             planned.size(),
             spawnedCount,
-            hasStump);
+            hasStump,
+            parentNode && parentNode->GetRTTI() ? parentNode->GetRTTI()->name : "none",
+            parentNode && parentNode->name.c_str() ? parentNode->name.c_str() : "");
 
         if (settings.persistDestroyedAcrossSaves) {
             float currentDay = 0.0f;
@@ -811,7 +826,8 @@ namespace Fluggegecheimen
         const RE::NiTransform& worldTransform,
         const Geom::Vec3&      hitPointWorld,
         const Geom::Vec3&      hitDirWorld,
-        float                  impactScale)
+        float                  impactScale,
+        RE::NiNode*            sourceParent)
     {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* cell = player ? player->GetParentCell() : nullptr;
@@ -862,7 +878,7 @@ namespace Fluggegecheimen
             PlayBreakSoundAndEffects(player, kind, hitPointWorld);
         }
 
-        RE::NiNode* parentNode = ResolveAttachParent(cell, player->Get3D());
+        RE::NiNode* parentNode = sourceParent ? sourceParent : ResolveAttachParent(cell, nullptr);
         bool unusedHasStump = false;
         SpawnPlannedShards(
             device,

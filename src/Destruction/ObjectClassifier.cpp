@@ -17,6 +17,17 @@ namespace Fluggegecheimen
             return out;
         }
 
+        // Like find(), but "urn" inside "furniture" is not an urn
+        bool ContainsToken(std::string_view haystack, std::string_view token)
+        {
+            for (auto pos = haystack.find(token); pos != std::string_view::npos; pos = haystack.find(token, pos + 1)) {
+                if (token != "urn" || pos == 0 || !haystack.substr(pos - 1).starts_with("furnitur")) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         bool MatchesPipePattern(std::string_view haystack, std::string_view pipePattern)
         {
             std::size_t start = 0;
@@ -25,7 +36,7 @@ namespace Fluggegecheimen
                 const auto token = (sep == std::string_view::npos)
                                        ? pipePattern.substr(start)
                                        : pipePattern.substr(start, sep - start);
-                if (!token.empty() && haystack.find(token) != std::string_view::npos) {
+                if (!token.empty() && ContainsToken(haystack, token)) {
                     return true;
                 }
                 if (sep == std::string_view::npos) {
@@ -245,9 +256,9 @@ namespace Fluggegecheimen
                     kind = Geom::DestructibleKind::Rock;
                 } else if (ContainsAny(combined, { "barrel", "crate", "keg", "cask", "chest" })) {
                     kind = Geom::DestructibleKind::Container;
-                } else if (ContainsAny(combined, { "urn", "pot", "vase", "jug", "bottle", "goblet", "bowl" })) {
+                } else if (ContainsToken(combined, "urn") || ContainsAny(combined, { "pot", "vase", "jug", "bottle", "goblet", "bowl" })) {
                     kind = Geom::DestructibleKind::Pottery;
-                } else if (ContainsAny(combined, { "table", "chair", "bench", "stool", "shelf", "cabinet", "wardrobe" })) {
+                } else if (ContainsAny(combined, { "table", "chair", "bench", "stool", "shelf", "cabinet", "wardrobe", "furniture\\" })) {
                     kind = Geom::DestructibleKind::Furniture;
                 } else {
                     kind = Geom::DestructibleKind::GenericProp;
@@ -259,7 +270,7 @@ namespace Fluggegecheimen
             case KnownFormType::Ingredient:
             case KnownFormType::Weapon:
             case KnownFormType::Armor:
-                if (ContainsAny(combined, { "urn", "pot", "vase", "jug", "bottle", "goblet", "bowl", "plate" })) {
+                if (ContainsToken(combined, "urn") || ContainsAny(combined, { "pot", "vase", "jug", "bottle", "goblet", "bowl", "plate" })) {
                     kind = Geom::DestructibleKind::Pottery;
                 } else {
                     kind = Geom::DestructibleKind::GenericProp;
