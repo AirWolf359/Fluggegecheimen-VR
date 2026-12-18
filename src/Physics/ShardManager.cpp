@@ -1,0 +1,419 @@
+#include "Physics/ShardManager.h"
+
+#include "Physics/HavokBridge.h"
+
+namespace Fluggegecheimen::Physics
+{
+    ShardManager& ShardManager::GetSingleton()
+    {
+        static ShardManager instance;
+        return instance;
+    }
+
+    std::uint64_t ShardManager::SpawnShard(ActiveShard shard, int maxActivePoolSize)
+    {
+        std::scoped_lock lock(mutex_);
+        if (!shard.persistentStump) {
+            EvictOldestDebrisIfNeededLocked(std::max(maxActivePoolSize, 8));
+        }
+        const std::uint64_t id = nextShardId_++;
+        shard.id = id;
+        shard.spawnTime = std::chrono::steady_clock::now();
+        shards_.push_back(std::move(shard));
+        return id;
+    }
+
+    void ShardManager::TickMainThread(float)
+    {
+        std::scoped_lock lock(mutex_);
+        const auto now = std::chrono::steady_clock::now();
+
+        for (std::size_t i = 0; i < shards_.size();) {
+            ActiveShard& s = shards_[i];
+
+            // Verify parent cell / scene node is still valid
+            auto* cell = s.cellFormID != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(s.cellFormID) : nullptr;
+            const bool cellUnloaded = (s.cellFormID != 0 && (!cell || !cell->IsAttached()));
+
+            const float ageSec = std::chrono::duration<float>(now - s.spawnTime).count();
+            bool expired = false;
+            if (!s.persistentStump && s.maxLifetimeSec > 0.0f && ageSec >= s.maxLifetimeSec) {
+                expired = true;
+            }
+
+            if (cellUnloaded || expired) {
+                RetireShardLocked(std::move(s));
+                shards_.erase(shards_.begin() + static_cast<std::ptrdiff_t>(i));
+                continue;
+            }
+
+            // Keep fresh pieces awake for their first seconds: Havok could put a slow piece to sleep
+            // before gravity got it going, and it then hung in the air.
+            if (s.rigidBody && !s.persistentStump && ageSec < 4.0f && s.lastWakeSec + 0.25f <= ageSec) {
+                s.lastWakeSec = ageSec;
+                RE::bhkWorld* liveWorld = (cell && cell->IsAttached()) ? cell->GetbhkWorld() : s.bhkWorld;
+                HavokBridge::Activate(liveWorld, s.rigidBody);
+            }
+
+            if (s.rigidBody && s.siblingCollideAfterSec > 0.0f && ageSec >= s.siblingCollideAfterSec) {
+                RE::bhkWorld* liveWorld = (cell && cell->IsAttached()) ? cell->GetbhkWorld() : s.bhkWorld;
+                if (HavokBridge::ClearSystemGroup(liveWorld, s.rigidBody)) {
+                    s.siblingCollideAfterSec = 0.0f;
+                }
+            }
+
+            if (s.rigidBody && s.visual.node && !s.persistentStump) {
+                RE::bhkWorld* liveWorld = (cell && cell->IsAttached()) ? cell->GetbhkWorld() : s.bhkWorld;
+                HavokBridge::SyncRigidBodyToNode(liveWorld, s.rigidBody, s.visual.node.get());
+                if (s.logMotionTelemetry && !s.motionTelemetryLogged && ageSec >= 0.35f) {
+                    s.motionTelemetryLogged = true;
+                    const auto& wp = s.visual.node->world.translate;
+                    const float dx = wp.x - s.spawnPosSkyrim.x;
+                    const float dy = wp.y - s.spawnPosSkyrim.y;
+                    const float dz = wp.z - s.spawnPosSkyrim.z;
+                    const float moved = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    spdlog::info(
+                        "ShardManager: physics telemetry shard={} (role={}, spawn=({:.1f},{:.1f},{:.1f}), t+0.35s=({:.1f},{:.1f},{:.1f}), moved={:.2f}u).",
+                        s.id,
+                        static_cast<int>(s.role),
+                        s.spawnPosSkyrim.x, s.spawnPosSkyrim.y, s.spawnPosSkyrim.z,
+                        wp.x, wp.y, wp.z,
+                        moved);
+                }
+            }
+            ++i;
+        }
+    }
+
+    void ShardManager::TickRenderThreadRetire()
+    {
+        std::scoped_lock lock(retireMutex_);
+        for (std::size_t i = 0; i < retired_.size();) {
+            RetiredVisualBatch& b = retired_[i];
+            b.framesRemaining--;
+            if (b.framesRemaining <= 0) {
+                // Something besides our node may still hold a shape (a light's geometry list keeps a
+                // reference for a while after detach). Freeing its buffers then leaves it drawing freed
+                // memory, so wait until our node is the only owner.
+                bool stillReferenced = false;
+                if (b.visual.node) {
+                    for (auto& child : b.visual.node->children) {
+                        if (child && child->GetRefCount() > 1) {
+                            stillReferenced = true;
+                            break;
+                        }
+                    }
+                }
+                if (stillReferenced) {
+                    if (b.framesRemaining == -600) {
+                        spdlog::warn("ShardManager: retired shard visual still referenced after 600 frames; keeping its buffers.");
+                    }
+                    ++i;
+                    continue;
+                }
+                // Detach rendererData so ~BSTriShape never frees our manual BSGraphics::TriShape / D3D buffers.
+                if (b.visual.node) {
+                    for (auto& child : b.visual.node->children) {
+                        if (child) {
+                            if (auto* geom = child->AsGeometry()) {
+                                geom->GetGeometryRuntimeData().rendererData = nullptr;
+                            }
+                        }
+                    }
+                }
+                // D3D11 vertex/index ComPtrs and BSGraphics::TriShape release cleanly here
+                for (auto& alloc : b.visual.allocations) {
+                    delete alloc.bsTriShape;
+                    alloc.bsTriShape = nullptr;
+                    alloc.vertexBuffer.Reset();
+                    alloc.indexBuffer.Reset();
+                }
+                b.visual.allocations.clear();
+                b.visual.node.reset();
+                retired_.erase(retired_.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
+            }
+        }
+    }
+
+    bool ShardManager::TryFindShardByRigidBody(const RE::hkpRigidBody* rb, std::uint64_t& outShardId)
+    {
+        if (!rb) {
+            return false;
+        }
+        std::scoped_lock lock(mutex_);
+        for (const auto& s : shards_) {
+            if (s.rigidBody == rb) {
+                outShardId = s.id;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool ShardManager::TryFindShardByCollidable(
+        const RE::hkpCollidable* collidable,
+        std::uint64_t&           outShardId,
+        RE::hkpRigidBody*&       outBody)
+    {
+        outBody = nullptr;
+        if (!collidable) {
+            return false;
+        }
+        std::scoped_lock lock(mutex_);
+        for (const auto& s : shards_) {
+            if (s.rigidBody && &s.rigidBody->collidable == collidable) {
+                outShardId = s.id;
+                outBody = s.rigidBody;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool ShardManager::TryFindShardByNode(const RE::NiAVObject* obj, std::uint64_t& outShardId)
+    {
+        if (!obj) {
+            return false;
+        }
+        std::scoped_lock lock(mutex_);
+        for (const auto* cur = obj; cur != nullptr; cur = cur->parent) {
+            for (const auto& s : shards_) {
+                if (s.visual.node && s.visual.node.get() == cur) {
+                    outShardId = s.id;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool ShardManager::TryCopyShardSnapshot(
+        std::uint64_t           shardId,
+        Geom::RawMesh&          outMesh,
+        Geom::DestructibleKind& outKind,
+        Geom::ShardRole&        outRole,
+        int&                    outRecursionDepth,
+        int&                    outChipCount,
+        RE::FormID&             outSourceRefFormID,
+        RE::NiTransform&        outWorldTransform)
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& s : shards_) {
+            if (s.id == shardId) {
+                outMesh = s.localMesh;
+                outKind = s.kind;
+                outRole = s.role;
+                outRecursionDepth = s.recursionDepth;
+                outChipCount = s.chipCount;
+                outSourceRefFormID = s.sourceRefFormID;
+                if (s.visual.node) {
+                    outWorldTransform = s.visual.node->world;
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool ShardManager::ApplyShardDamage(std::uint64_t shardId, float damage, bool& outShouldSplit)
+    {
+        outShouldSplit = false;
+        std::scoped_lock lock(mutex_);
+        for (auto& s : shards_) {
+            if (s.id == shardId) {
+                if (s.role == Geom::ShardRole::Stump) {
+                    return true;
+                }
+                s.remainingHealth -= std::max(damage, 1.0f);
+                if (s.remainingHealth <= 0.0f) {
+                    outShouldSplit = true;
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool ShardManager::IsVisualOnly(std::uint64_t shardId, RE::FormID& outSourceRef) const
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& s : shards_) {
+            if (s.id == shardId) {
+                outSourceRef = s.sourceRefFormID;
+                return s.visualOnly;
+            }
+        }
+        return false;
+    }
+
+    void ShardManager::RemoveShard(std::uint64_t shardId)
+    {
+        std::scoped_lock lock(mutex_);
+        for (std::size_t i = 0; i < shards_.size(); ++i) {
+            if (shards_[i].id == shardId) {
+                RetireShardLocked(std::move(shards_[i]));
+                shards_.erase(shards_.begin() + static_cast<std::ptrdiff_t>(i));
+                return;
+            }
+        }
+    }
+
+    void ShardManager::RemoveShardsForSourceRef(RE::FormID sourceRefFormID)
+    {
+        std::scoped_lock lock(mutex_);
+        for (std::size_t i = 0; i < shards_.size();) {
+            if (shards_[i].sourceRefFormID == sourceRefFormID) {
+                RetireShardLocked(std::move(shards_[i]));
+                shards_.erase(shards_.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
+            }
+        }
+    }
+
+    void ShardManager::RemoveCoreShardsForRef(RE::FormID sourceRefFormID)
+    {
+        std::scoped_lock lock(mutex_);
+        for (std::size_t i = 0; i < shards_.size();) {
+            if (shards_[i].sourceRefFormID == sourceRefFormID && shards_[i].role == Geom::ShardRole::CoreChunk) {
+                RetireShardLocked(std::move(shards_[i]));
+                shards_.erase(shards_.begin() + static_cast<std::ptrdiff_t>(i));
+                continue;
+            }
+            ++i;
+        }
+    }
+
+    bool ShardManager::HasCoreShardForRef(RE::FormID sourceRefFormID) const
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& s : shards_) {
+            if (s.sourceRefFormID == sourceRefFormID && s.role == Geom::ShardRole::CoreChunk) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void ShardManager::ClearAllShards()
+    {
+        std::scoped_lock lock(mutex_);
+        for (auto& s : shards_) {
+            RetireShardLocked(std::move(s));
+        }
+        shards_.clear();
+    }
+
+    void ShardManager::CollectShaderTags(std::vector<std::uint64_t>& out) const
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& s : shards_) {
+            for (const auto& sm : s.localMesh.submeshes) {
+                if (sm.shaderTag != 0) {
+                    out.push_back(sm.shaderTag);
+                }
+                if (sm.alphaPropTag != 0) {
+                    out.push_back(sm.alphaPropTag);
+                }
+            }
+        }
+    }
+
+    std::size_t ShardManager::ActiveCount() const
+    {
+        std::scoped_lock lock(mutex_);
+        return shards_.size();
+    }
+
+    std::size_t ShardManager::StumpCount() const
+    {
+        std::scoped_lock lock(mutex_);
+        std::size_t c = 0;
+        for (const auto& s : shards_) {
+            if (s.persistentStump) {
+                ++c;
+            }
+        }
+        return c;
+    }
+
+    void ShardManager::RetireShardLocked(ActiveShard&& shard)
+    {
+        if (shard.rigidBody) {
+            RE::bhkWorld* liveWorld = nullptr;
+            if (shard.cellFormID != 0) {
+                if (auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(shard.cellFormID); cell && cell->IsAttached()) {
+                    liveWorld = cell->GetbhkWorld();
+                }
+            }
+            if (!liveWorld) {
+                if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+                    if (auto* pcell = player->GetParentCell()) {
+                        liveWorld = pcell->GetbhkWorld();
+                    }
+                }
+            }
+
+            bool removed = false;
+            const bool worldMatches = (liveWorld && shard.rigidBody->world == liveWorld->GetWorld1());
+            spdlog::info(
+                "ShardManager: retiring shard {} (cell=0x{:08X}, liveWorld={}, worldMatch={}, rbWorld=0x{:X}).",
+                shard.id,
+                shard.cellFormID,
+                liveWorld != nullptr,
+                worldMatches,
+                reinterpret_cast<std::uintptr_t>(shard.rigidBody->world));
+
+            if (worldMatches) {
+                removed = HavokBridge::RemoveRigidBodyFromWorld(liveWorld, shard.rigidBody);
+            }
+            if (!shard.rigidBody->world || removed) {
+                HavokBridge::ReleaseRigidBody(shard.rigidBody);
+            }
+        }
+
+        if (shard.visual.node) {
+            // rendererData is detached on the render thread right before the buffers are freed
+            // (TickRenderThreadRetire), once nothing else holds the shapes.
+            if (shard.parentNode) {
+                shard.parentNode->DetachChild(shard.visual.node.get());
+            } else if (shard.visual.node->parent) {
+                shard.visual.node->parent->DetachChild(shard.visual.node.get());
+            }
+        }
+
+        RetiredVisualBatch batch{};
+        batch.visual = std::move(shard.visual);
+        batch.framesRemaining = 5;
+
+        std::scoped_lock rlock(retireMutex_);
+        retired_.push_back(std::move(batch));
+    }
+
+    void ShardManager::EvictOldestDebrisIfNeededLocked(int maxActivePoolSize)
+    {
+        std::size_t nonStumps = 0;
+        for (const auto& s : shards_) {
+            if (!s.persistentStump) {
+                ++nonStumps;
+            }
+        }
+        while (nonStumps >= static_cast<std::size_t>(maxActivePoolSize)) {
+            bool erased = false;
+            for (std::size_t i = 0; i < shards_.size(); ++i) {
+                if (!shards_[i].persistentStump) {
+                    RetireShardLocked(std::move(shards_[i]));
+                    shards_.erase(shards_.begin() + static_cast<std::ptrdiff_t>(i));
+                    --nonStumps;
+                    erased = true;
+                    break;
+                }
+            }
+            if (!erased) {
+                break;
+            }
+        }
+    }
+}

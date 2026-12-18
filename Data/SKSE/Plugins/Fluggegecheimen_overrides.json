@@ -1,0 +1,71 @@
+{
+  "protectedEditorIds": [
+    "Whiterun",
+    "Castle",
+    "Wall",
+    "Bridge",
+    "Floor",
+    "Ceiling",
+    "Stair",
+    "Arch",
+    "Pillar",
+    "Foundation",
+    "Mountain",
+    "Shrine",
+    "WordWall",
+    "Altar",
+    "StandingStone",
+    "DragonMound",
+    "Anvil",
+    "Workbench",
+    "Grindstone",
+    "Smelter",
+    "Forge",
+    "Tanning",
+    "Alchemy",
+    "Enchanter",
+    "Carriage"
+  ],
+  "overrides": [
+    {
+      "pattern": "bush|shrub|fern|thicket|bramble|heather|juniper|flora|briar|clover|gorse|snowberry|nightshade|deathbell|thistle|lavender|tundracotton|mountainflower|canis|jazbay|plants\\",
+      "category": "Bush",
+      "healthScale": 0.35
+    },
+    {
+      "pattern": "tree|pine|aspen|birch|cypress|deadwood|trees\\",
+      "category": "Tree",
+      "healthScale": 1.25
+    },
+    {
+      "pattern": "pine",
+      "category": "Tree",
+      "healthScale": 1.35
+    },
+    {
+      "pattern": "aspen",
+      "category": "Tree",
+      "healthScale": 0.95
+    },
+    {
+      "pattern": "rock|boulder|stone|ore|cliff",
+      "category": "Rock",
+      "healthScale": 1.4
+    },
+    {
+      "pattern": "barrel|crate|keg|cask",
+      "category": "Container",
+      "healthScale": 0.75
+    },
+    {
+      "pattern": "urn|pot|vase|jug|bottle|goblet|bowl",
+      "category": "Pottery",
+      "healthScale": 0.4
+    },
+    {
+      "pattern": "table|chair|bench|stool|shelf|wardrobe|dresser",
+      "category": "Furniture",
+      "healthScale": 0.9
+    }
+  ]
+}

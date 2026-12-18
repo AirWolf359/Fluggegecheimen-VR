@@ -1,0 +1,30 @@
+Fluggegecheimen — Third-Party Licenses
+=======================================
+
+Fluggegecheimen is distributed under the GNU General Public License v3.0 or later (see LICENSE).
+
+1. Interactive Foliage — plant analysis (src/ThirdParty/IFol: Analysis.*, Alpha.*)
+   https://github.com/saruzoru/InteractivePlants (commit ec33388)
+   Copyright (C) 2026 Saruzoru
+   License: GPL-3.0-or-later (src/ThirdParty/IFol/LICENSE-GPL-3.0.txt)
+
+2. CommonLibSSE-NG v4.39.3 (MIT License, Copyright (c) 2018 Ryan-rsm-McKenzie; small local fork of tag v4.39.3)
+   License: MIT License
+
+3. Dear ImGui (via vcpkg)
+   Copyright (c) 2014-2025 Omar Cornut
+   License: MIT License
+
+4. spdlog & fmt (via vcpkg)
+   Copyright (c) 2016 Gabi Melman / Victor Zverovich
+   License: MIT License
+
+5. DirectXTK / RapidCSV (transitive via CommonLibSSE-NG)
+   License: MIT / BSD-3-Clause
+
+6. X-ray (object highlighter) — src/Destruction/BreakHighlighter.* adapted from X-ray Runtime/ObjectHighlighter.cpp
+   License: GPL-3.0
+
+7. SkyBuild by sokco816 (https://github.com/Sokco/SkyBuild) — ideas for sphere-carved dents; landscape shared
+   index lookup and half-float packing in src/Engine/GroundDents.cpp adapted from src/terrain/LandscapeGeometry.cpp
+   and TerrainBuffers.h. License: GPL-3.0, Copyright (C) 2026 sokco816

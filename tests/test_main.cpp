@@ -1,0 +1,540 @@
+#include "Config/Config.h"
+#include "Destruction/ObjectClassifier.h"
+#include "Geometry/BranchSplitter.h"
+#include "Geometry/FracturePlanner.h"
+#include "Geometry/MeshDent.h"
+#include "Geometry/PlaneSlicer.h"
+
+#include <cmath>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace Fluggegecheimen;
+using namespace Fluggegecheimen::Geom;
+
+namespace
+{
+    int g_failures = 0;
+
+    void Check(bool cond, const char* msg)
+    {
+        if (!cond) {
+            std::cerr << "[FAIL] " << msg << "\n";
+            ++g_failures;
+        }
+    }
+
+    RawMesh MakeBoxMesh(float hx, float hy, float hz, bool isFoliage = false)
+    {
+        RawMesh mesh;
+        SubMesh sm{};
+        sm.hasNormals = true;
+        sm.hasUVs = true;
+        sm.isFoliage = isFoliage;
+
+        const Vec3 p[8]{
+            { -hx, -hy, -hz }, { hx, -hy, -hz }, { hx, hy, -hz }, { -hx, hy, -hz },
+            { -hx, -hy,  hz }, { hx, -hy,  hz }, { hx, hy,  hz }, { -hx, hy,  hz }
+        };
+        const int faces[12][3]{
+            { 0, 2, 1 }, { 0, 3, 2 },  // bottom (-Z)
+            { 4, 5, 6 }, { 4, 6, 7 },  // top (+Z)
+            { 0, 1, 5 }, { 0, 5, 4 },  // front (-Y)
+            { 1, 2, 6 }, { 1, 6, 5 },  // right (+X)
+            { 2, 3, 7 }, { 2, 7, 6 },  // back (+Y)
+            { 3, 0, 4 }, { 3, 4, 7 }   // left (-X)
+        };
+        const Vec3 normals[6]{
+            { 0, 0, -1 }, { 0, 0, 1 }, { 0, -1, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { -1, 0, 0 }
+        };
+
+        for (int f = 0; f < 12; ++f) {
+            const Vec3 n = normals[f / 2];
+            for (int k = 0; k < 3; ++k) {
+                RawVertex rv{};
+                rv.pos = p[faces[f][k]];
+                rv.normal = n;
+                rv.uv = { static_cast<float>(k & 1), static_cast<float>((k >> 1) & 1) };
+                sm.indices.push_back(static_cast<std::uint32_t>(sm.vertices.size()));
+                sm.vertices.push_back(rv);
+            }
+        }
+        sm.RecomputeBounds();
+        mesh.submeshes.push_back(std::move(sm));
+        mesh.RecomputeBounds();
+        return mesh;
+    }
+
+    RawMesh MakeTreeMesh(float trunkRadius, float height)
+    {
+        RawMesh mesh = MakeBoxMesh(trunkRadius, trunkRadius, height * 0.5f, false);
+        for (auto& v : mesh.submeshes[0].vertices) {
+            v.pos.z += height * 0.5f;  // base sits at Z=0, crown at Z=height
+        }
+        // Canopy foliage submesh at upper 40%
+        RawMesh canopy = MakeBoxMesh(trunkRadius * 4.0f, trunkRadius * 4.0f, height * 0.25f, true);
+        canopy.submeshes[0].alphaTest = true;
+        for (auto& v : canopy.submeshes[0].vertices) {
+            v.pos.z += height * 0.78f;
+        }
+        mesh.submeshes.push_back(std::move(canopy.submeshes[0]));
+        mesh.RecomputeBounds();
+        return mesh;
+    }
+
+    void TestWatertightBoxSliceAndCaps()
+    {
+        const RawMesh box = MakeBoxMesh(20.0f, 30.0f, 40.0f);
+        const Plane slicePlane = Plane::FromPointNormal({ 0, 0, 5.0f }, { 0, 0, 1.0f });
+
+        SliceOptions opts{};
+        opts.generateCaps = true;
+        opts.capUVScale = 0.05f;
+        const SliceResult res = PlaneSlicer::SliceMesh(box, slicePlane, opts);
+
+        Check(res.didSplit, "Box should split into front and back halves");
+        Check(res.capTriangles >= 4, "Watertight cut should emit >= 2 cap triangles per half");
+        Check(res.front.bounds.min.z >= 4.9f && res.front.bounds.max.z <= 40.1f, "Front bounds match upper half");
+        Check(res.back.bounds.max.z <= 5.1f && res.back.bounds.min.z >= -40.1f, "Back bounds match lower half");
+    }
+
+    void TestConcaveLShapedEarClipping()
+    {
+        std::vector<Vec2> lShape{
+            { 0, 0 }, { 10, 0 }, { 10, 3 }, { 3, 3 }, { 3, 10 }, { 0, 10 }
+        };
+        const auto tris = PlaneSlicer::TriangulatePolygon2D(lShape);
+        Check(tris.size() == (lShape.size() - 2) * 3, "L-shape 6-gon ear-clips into exactly 4 triangles");
+
+        double areaSum = 0.0;
+        for (std::size_t i = 0; i + 2 < tris.size(); i += 3) {
+            const Vec2 a = lShape[tris[i]];
+            const Vec2 b = lShape[tris[i + 1]];
+            const Vec2 c = lShape[tris[i + 2]];
+            const double triArea = 0.5 * std::abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+            areaSum += triArea;
+        }
+        // Expected area = 10*10 - 7*7 = 51
+        Check(std::abs(areaSum - 51.0) < 0.05, "Concave L-shape triangulated area equals exact 51.0");
+    }
+
+    void TestTreeFellingAndRecursiveLogChopping()
+    {
+        const RawMesh tree = MakeTreeMesh(18.0f, 380.0f);
+        FractureParams fp{};
+        fp.kind = DestructibleKind::Tree;
+        fp.hitPointLocal = { 0.0f, 0.0f, 55.0f };
+        fp.hitDirLocal = { 1.0f, 0.0f, 0.0f };
+        fp.leaveTreeStump = true;
+        fp.trunkToppleForce = 200.0f;
+        fp.seed = 42;
+
+        const auto shards = FracturePlanner::PlanFracture(tree, fp);
+        Check(shards.size() == 2, "Tree felling should produce exactly 2 parts (Stump + Trunk)");
+        bool sawStump = false;
+        bool sawTrunk = false;
+        PlannedShard fallenTrunk{};
+        for (const auto& s : shards) {
+            if (s.role == ShardRole::Stump) {
+                sawStump = true;
+                Check(s.linearVelocityLocal.LengthSq() < 1e-6f, "Stump remains static with zero velocity");
+            }
+            if (s.role == ShardRole::Trunk) {
+                sawTrunk = true;
+                Check(s.angularVelocityLocal.LengthSq() > 0.1f, "Felled trunk gets toppling angular velocity");
+                fallenTrunk = s;
+            }
+        }
+        Check(sawStump && sawTrunk, "Both tree stump and falling trunk emitted");
+
+        // Chop felled trunk into logs recursively
+        FractureParams logParams{};
+        logParams.kind = DestructibleKind::Tree;
+        logParams.isFallenTrunk = true;
+        logParams.recursionDepth = 1;
+        logParams.subBreakShards = 2;
+        logParams.hitPointLocal = { 0.0f, 0.0f, 10.0f };
+        const auto logs = FracturePlanner::PlanFracture(fallenTrunk.mesh, logParams);
+        Check(logs.size() >= 2, "Chopping felled trunk produces >= 2 dynamic logs");
+        for (const auto& l : logs) {
+            Check(l.role == ShardRole::Log, "Recursive trunk chunks are tagged ShardRole::Log");
+            Check(!l.mesh.IsEmpty(), "Log mesh is non-empty");
+        }
+    }
+
+    void TestRockAndTableShatterAndExtentSafety()
+    {
+        const RawMesh rock = MakeBoxMesh(45.0f, 40.0f, 35.0f);
+        FractureParams rp{};
+        rp.kind = DestructibleKind::Rock;
+        rp.hitPointLocal = { 10.0f, 0.0f, 5.0f };
+        rp.shardCount = 6;
+        rp.maxShardsPerBreak = 8;
+        rp.cutJitter = 0.06f;
+        rp.rockChippingMode = false;
+
+        const auto rockShards = FracturePlanner::PlanFracture(rock, rp);
+        Check(rockShards.size() >= 4 && rockShards.size() <= 8, "Rock shatter produces 4-8 chunks");
+        for (const auto& s : rockShards) {
+            Check(!s.mesh.IsEmpty(), "Each rock shard has triangles");
+            Check(s.boxHalfExtents.x >= 3.0f && s.boxHalfExtents.y >= 3.0f && s.boxHalfExtents.z >= 3.0f,
+                  "Shard Havok half extents are safely clamped >= 3.0 units");
+            Check(s.massKg >= 1.5f, "Shard mass is realistic >= 1.5 kg");
+        }
+    }
+
+    void TestClassifierProtectionsAndOverrides()
+    {
+        Config::GetSingleton().ResetToDefaults();
+        const std::string json = R"({
+            "protectedEditorIds": ["Whiterun", "Cliff"],
+            "overrides": [{ "pattern": "mycustomboulder", "category": "Rock", "healthScale": 2.0 }]
+        })";
+        Config::GetSingleton().LoadOverridesFromJsonString(json);
+        const auto settings = Config::GetSingleton().GetSettings();
+        const auto ovr = Config::GetSingleton().GetOverrides();
+
+        ObjectDescriptor questDesc{};
+        questDesc.formType = static_cast<std::uint8_t>(KnownFormType::Container);
+        questDesc.editorId = "Barrel01";
+        questDesc.isQuestObject = true;
+        Check(!ObjectClassifier::Classify(questDesc, settings, ovr).destructible, "Quest object must be protected");
+
+        ObjectDescriptor doorDesc{};
+        doorDesc.formType = static_cast<std::uint8_t>(KnownFormType::Door);
+        doorDesc.isLoadDoor = true;
+        Check(!ObjectClassifier::Classify(doorDesc, settings, ovr).destructible, "Load door must be protected");
+
+        ObjectDescriptor cityWall{};
+        cityWall.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        cityWall.editorId = "WhiterunWall01";
+        Check(!ObjectClassifier::Classify(cityWall, settings, ovr).destructible, "Override protectedEditorIds blocks architecture");
+
+        ObjectDescriptor customRock{};
+        customRock.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        customRock.editorId = "MyCustomBoulder_01";
+        customRock.diagonalExtent = 120.0f;
+        const auto res = ObjectClassifier::Classify(customRock, settings, ovr);
+        Check(res.destructible && res.kind == DestructibleKind::Rock && res.maxHealth > settings.rockChipHP * 1.5f,
+              "JSON category override applies Rock type and 2x healthScale");
+
+        ObjectDescriptor fence{};
+        fence.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        fence.editorId = "WhiterunFarmFence01";
+        fence.modelPath = "Architecture\\Farmhouse\\FarmFence01.nif";
+        fence.diagonalExtent = 260.0f;
+        const auto fenceRes = ObjectClassifier::Classify(fence, settings, ovr);
+        Check(fenceRes.destructible && fenceRes.kind == DestructibleKind::Furniture,
+              "Fence under architecture breaks as wood despite a protected name");
+
+        ObjectDescriptor cart{};
+        cart.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        cart.editorId = "FarmCart01";
+        cart.modelPath = "Clutter\\Cart\\FarmCart01.nif";
+        cart.diagonalExtent = 300.0f;
+        const auto cartRes = ObjectClassifier::Classify(cart, settings, ovr);
+        Check(cartRes.destructible && cartRes.kind == DestructibleKind::Furniture, "Cart breaks as wood");
+
+        auto noCarts = settings;
+        noCarts.destroyCarts = false;
+        Check(!ObjectClassifier::Classify(cart, noCarts, ovr).destructible, "Cart group toggle switches carts off");
+
+        ObjectDescriptor icicle{};
+        icicle.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        icicle.editorId = "IceIcicle01";
+        icicle.modelPath = "Landscape\\Ice\\Icicle01.nif";
+        icicle.diagonalExtent = 90.0f;
+        const auto icRes = ObjectClassifier::Classify(icicle, settings, ovr);
+        Check(icRes.destructible && icRes.kind == DestructibleKind::Rock, "Icicle breaks like rock");
+
+        auto blOvr = ovr;
+        blOvr.blacklistedModels = { "clutter\\cart\\farmcart01.nif" };
+        Check(!ObjectClassifier::Classify(cart, settings, blOvr).destructible, "Blacklisted model never breaks");
+    }
+
+    void TestIniParsingRoundTrip()
+    {
+        auto& cfg = Config::GetSingleton();
+        cfg.ResetToDefaults();
+        const bool ok = cfg.LoadFromIniString("bEnabled=false\niMinShards=3\niMaxShards=9\niLanguage=1\n");
+        Check(ok, "Config::LoadFromIniString succeeds");
+        const auto s = cfg.GetSettings();
+        Check(!s.enabled && s.minShards == 3 && s.maxShards == 9 && s.language == 1,
+              "INI settings parsed and clamped accurately");
+        cfg.ResetToDefaults();
+    }
+
+    void TestRockChippingPreservesCoreAndSpawnsChips()
+    {
+        const RawMesh boulder = MakeBoxMesh(120.0f, 110.0f, 95.0f);
+        {
+            FractureParams fp{};
+            fp.kind = DestructibleKind::Rock;
+            fp.hitPointLocal = { 0.0f, 0.0f, 0.0f };  // hit events report the origin: must still find a face
+            fp.hitDirLocal = { -1.0f, 0.0f, 0.0f };
+            fp.rockChipsPerHit = 3;
+            fp.rockFlakeSize = 14.0f;
+            fp.seed = 77;
+            RawMesh remaining;
+            const auto flakes = FracturePlanner::PlanRockFlakes(boulder, fp, &remaining);
+            Check(!remaining.IsEmpty() && remaining.TotalTriangles() > boulder.TotalTriangles(),
+                  "Carved rock keeps its body and gains the crater faces");
+            bool allSmall = !flakes.empty();
+            for (const auto& f : flakes) {
+                const auto he = f.boxHalfExtents;
+                allSmall = allSmall && f.role == ShardRole::Debris && std::max({ he.x, he.y, he.z }) < 25.0f;
+            }
+            std::printf("  rock flakes: %zu pieces\n", flakes.size());
+            Check(allSmall, "Rock flakes are small debris pieces off the surface");
+        }
+        {
+            // Sphere carve: a round crater pressed into the -X face of the boulder
+            RawMesh dented = boulder;
+            dented.RecomputeBounds();
+            Vec3 c{}, surf{}, n{};
+            const float r = 20.0f;
+            const bool picked = PickDentSphere(dented, { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, r, c, surf, n);
+            const auto dr = CarveSphere(dented, c, r);
+            float deepest = -1e9f;
+            for (const auto& sm : dented.submeshes) {
+                for (const auto& v : sm.vertices) {
+                    if ((v.pos - surf).Length() < r * 1.5f) {
+                        deepest = std::max(deepest, -(v.pos - surf).Dot(n));
+                    }
+                }
+            }
+            std::printf("  rock dent: moved=%d added=%d depth=%.1f\n", dr.movedVertices, dr.addedTriangles, deepest);
+            Check(picked && dr.movedVertices > 10 && dr.addedTriangles > 0, "Dent refines the face and moves vertices");
+            Check(deepest > r * 0.35f && deepest < r * 0.75f, "Dent is a shallow bowl about half a radius deep");
+            // Thin leftover (a slab 8 units thick): the dent must never bulge out of the original box
+            {
+                RawMesh slab = MakeBoxMesh(60.0f, 60.0f, 8.0f);
+                slab.RecomputeBounds();
+                const AABB before = slab.bounds;
+                Vec3 c2{}, s2{}, n2{};
+                PickDentSphere(slab, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, -1.0f }, 20.0f, c2, s2, n2);
+                CarveSphere(slab, c2, 20.0f, 0.3f, 5, 60000, 0.85f, &n2);
+                const bool inside = slab.bounds.min.x >= before.min.x - 0.01f && slab.bounds.max.x <= before.max.x + 0.01f &&
+                                    slab.bounds.min.y >= before.min.y - 0.01f && slab.bounds.max.y <= before.max.y + 0.01f &&
+                                    slab.bounds.min.z >= before.min.z - 0.01f && slab.bounds.max.z <= before.max.z + 0.01f;
+                Check(inside, "Dent on a thin piece only pushes inward, never bulges out");
+            }
+            // Second shot at the same spot: flakes must stay small, not tear off the whole face
+            FractureParams fp2{};
+            fp2.kind = DestructibleKind::Rock;
+            fp2.hitPointLocal = { 0.0f, 0.0f, 0.0f };
+            fp2.hitDirLocal = { 1.0f, 0.0f, 0.0f };
+            fp2.rockChipsPerHit = 3;
+            fp2.rockFlakeSize = 14.0f;
+            fp2.seed = 78;
+            const auto flakes2 = FracturePlanner::PlanRockFlakes(dented, fp2, nullptr);
+            float biggest = 0.0f;
+            for (const auto& f : flakes2) {
+                biggest = std::max({ biggest, f.boxHalfExtents.x, f.boxHalfExtents.y, f.boxHalfExtents.z });
+            }
+            std::printf("  second-shot flakes: %zu, biggest half-extent %.1f\n", flakes2.size(), biggest);
+            Check(!flakes2.empty() && biggest < 25.0f, "Second shot into a crater still knocks off small flakes");
+        }
+        {
+            // A long stick lying diagonally: its collision box must follow the stick, not the world axes
+            RawMesh stick = MakeBoxMesh(200.0f, 6.0f, 6.0f);
+            const float c = 0.7071f;
+            for (auto& sm : stick.submeshes) {
+                for (auto& v : sm.vertices) {
+                    const Vec3 p = v.pos;
+                    v.pos = { p.x * c - p.y * c, p.x * c + p.y * c, p.z };
+                }
+            }
+            stick.RecomputeBounds();
+            FractureParams sp{};
+            FastRng rng(5);
+            const auto shard = FracturePlanner::FinalizeShard(RawMesh(stick), ShardRole::Debris, sp, {}, rng);
+            const auto he = shard.boxHalfExtents;
+            const float vol = he.x * he.y * he.z;
+            std::printf("  diagonal stick box: %.1f x %.1f x %.1f\n", he.x, he.y, he.z);
+            Check(vol < 200.0f * 6.0f * 6.0f * 1.5f, "Debris box is aligned to the piece, not the world axes");
+        }
+        FractureParams cp{};
+        cp.kind = DestructibleKind::Rock;
+        cp.hitPointLocal = { 55.0f, 10.0f, 10.0f };
+        cp.hitDirLocal = { -1.0f, 0.0f, 0.0f };
+        cp.shardCount = 6;
+        cp.maxShardsPerBreak = 8;
+        cp.cutJitter = 0.05f;
+        cp.rockChippingMode = true;
+        cp.rockChipsPerHit = 3;
+        cp.rockChipSizeRatio = 0.24f;
+        cp.rockFullShatterSize = 65.0f;
+
+        const auto shards = FracturePlanner::PlanFracture(boulder, cp);
+        Check(shards.size() >= 2 && shards.size() <= 4, "Large boulder strike produces 1 core + 1..3 chips");
+
+        bool hasCore = false;
+        int debrisCount = 0;
+        PlannedShard coreShard{};
+        for (const auto& s : shards) {
+            Check(!s.mesh.IsEmpty(), "Each rock core/chip piece has triangles");
+            if (s.role == ShardRole::CoreChunk) {
+                hasCore = true;
+                Check(s.linearVelocityLocal.LengthSq() < 1e-6f, "CoreChunk remains anchored statically");
+                coreShard = s;
+            } else if (s.role == ShardRole::Debris) {
+                ++debrisCount;
+                Check(s.linearVelocityLocal.LengthSq() > 1.0f, "Chipped debris flies away from rock face");
+            }
+        }
+        Check(hasCore && debrisCount >= 1, "Boulder chipping emits both CoreChunk and flying chips");
+
+        // Second strike on CoreChunk also chips cleanly until reduced below rockFullShatterSize
+        cp.seed += 19;
+        cp.hitPointLocal = { coreShard.boxHalfExtents.x * 0.8f, 0.0f, 0.0f };
+        const auto secondPass = FracturePlanner::PlanFracture(coreShard.mesh, cp);
+        Check(secondPass.size() >= 2, "Second strike on CoreChunk splits further");
+    }
+
+    void TestBushClassificationAndZeroCollisionRules()
+    {
+        Config::GetSingleton().ResetToDefaults();
+        const std::string json = R"({
+            "protectedEditorIds": ["Whiterun", "Mountain"],
+            "overrides": [
+                { "pattern": "bush|shrub|fern|thicket|juniper|plants\\", "category": "Bush", "healthScale": 0.35 },
+                { "pattern": "tree|pine|aspen|trees\\", "category": "Tree", "healthScale": 1.25 },
+                { "pattern": "rock|boulder|cliff", "category": "Rock", "healthScale": 1.4 }
+            ]
+        })";
+        Config::GetSingleton().LoadOverridesFromJsonString(json);
+        const auto settings = Config::GetSingleton().GetSettings();
+        const auto ovr = Config::GetSingleton().GetOverrides();
+
+        ObjectDescriptor flora{};
+        flora.formType = static_cast<std::uint8_t>(KnownFormType::Flora);
+        flora.editorId = "TreeFloraJuniper01";
+        flora.modelPath = "landscape\\plants\\florajuniperberries01.nif";
+        flora.diagonalExtent = 48.0f;
+        const auto floraRes = ObjectClassifier::Classify(flora, settings, ovr);
+        Check(floraRes.destructible && floraRes.kind == DestructibleKind::Bush,
+              "Flora shrub in landscape\\plants\\ classifies as Bush");
+
+        ObjectDescriptor thicket{};
+        thicket.formType = static_cast<std::uint8_t>(KnownFormType::Tree);
+        thicket.editorId = "TreeThicket01";
+        thicket.modelPath = "landscape\\trees\\treethicket01.nif";
+        thicket.diagonalExtent = 120.0f;
+        const auto thicketRes = ObjectClassifier::Classify(thicket, settings, ovr);
+        Check(thicketRes.destructible && thicketRes.kind == DestructibleKind::Bush,
+              "Shrub in landscape\\trees\\ classifies as Bush (not Tree)");
+
+        ObjectDescriptor fern{};
+        fern.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        fern.editorId = "SwordFern01";
+        fern.modelPath = "landscape\\plants\\fern01.nif";
+        fern.diagonalExtent = 15.0f;
+        const auto fernRes = ObjectClassifier::Classify(fern, settings, ovr);
+        Check(fernRes.destructible && fernRes.kind == DestructibleKind::Bush,
+              "Small fern in landscape\\plants\\ passes minObjectExtent and classifies as Bush");
+
+        ObjectDescriptor rockCliff{};
+        rockCliff.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        rockCliff.editorId = "RockCliff01";
+        rockCliff.modelPath = "landscape\\rocks\\rockcliff01.nif";
+        rockCliff.diagonalExtent = 340.0f;
+        const auto cliffRes = ObjectClassifier::Classify(rockCliff, settings, ovr);
+        Check(cliffRes.destructible && cliffRes.kind == DestructibleKind::Rock,
+              "RockCliff01 classifies as Rock when Cliff is unblocked");
+
+        Settings disabledBushes = settings;
+        disabledBushes.destroyBushes = false;
+        Check(!ObjectClassifier::Classify(flora, disabledBushes, ovr).destructible,
+              "Disabling destroyBushes blocks Bush classification while keeping Trees");
+    }
+
+    // A fern-like bush: fronds of alpha-tested cards fanning out from one base, the wind weight (vertex colour alpha)
+    // rising from 0 at the base to 1 at the tip.
+    RawMesh MakeFernBush(int fronds)
+    {
+        RawMesh mesh;
+        SubMesh sm{};
+        sm.alphaTest = true;
+        sm.twoSided = true;
+        sm.isFoliage = true;
+        constexpr int kSegs = 4;
+        constexpr float kLen = 70.0f;
+        constexpr float kHalfW = 7.0f;
+        for (int f = 0; f < fronds; ++f) {
+            const float a = 6.2831853f * static_cast<float>(f) / static_cast<float>(fronds);
+            const Vec3 dir = Vec3{ std::cos(a), std::sin(a), 0.9f }.Normalized();
+            const Vec3 side{ -std::sin(a), std::cos(a), 0.0f };
+            const auto first = static_cast<std::uint32_t>(sm.vertices.size());
+            for (int i = 0; i <= kSegs; ++i) {
+                const float t = static_cast<float>(i) / kSegs;
+                for (int k = 0; k < 2; ++k) {
+                    RawVertex v{};
+                    v.pos = dir * (6.0f + kLen * t) + side * (k ? kHalfW : -kHalfW);
+                    v.normal = side.Cross(dir).Normalized();
+                    v.uv = { static_cast<float>(k), t };
+                    v.color = { 255, 255, 255, static_cast<std::uint8_t>(std::lround(255.0f * t)) };
+                    sm.vertices.push_back(v);
+                }
+            }
+            for (int i = 0; i < kSegs; ++i) {
+                const std::uint32_t b = first + static_cast<std::uint32_t>(i * 2);
+                sm.indices.insert(sm.indices.end(), { b, b + 1, b + 3, b, b + 3, b + 2 });
+            }
+        }
+        sm.RecomputeBounds();
+        mesh.submeshes.push_back(std::move(sm));
+        mesh.RecomputeBounds();
+        return mesh;
+    }
+
+    void TestBranchSplitBreaksBushIntoFronds()
+    {
+        const RawMesh bush = MakeFernBush(6);
+        const auto split = BranchSplitter::Split(bush, 10, false);
+        std::size_t tris = split.core.TotalTriangles();
+        for (const auto& p : split.pieces) {
+            tris += p.mesh.TotalTriangles();
+        }
+        std::cout << "  branch split: " << split.pieces.size() << " pieces, core " << split.core.TotalTriangles()
+                  << " tris, " << split.millis << " ms\n";
+        Check(split.pieces.size() >= 3, "Fern bush splits into at least three frond pieces");
+        Check(tris == bush.TotalTriangles(), "Branch split keeps every triangle exactly once");
+
+        const auto capped = BranchSplitter::Split(bush, 2, false);
+        Check(capped.pieces.size() <= 2, "Branch split honours the piece limit");
+
+        FractureParams params{};
+        params.kind = DestructibleKind::Bush;
+        params.hitPointLocal = { 20.0f, 0.0f, 20.0f };
+        params.maxShardsPerBreak = 12;
+        params.seed = 7;
+        const auto shards = FracturePlanner::PlanFracture(bush, params);
+        Check(shards.size() >= split.pieces.size(), "Bush plan spawns a shard per frond");
+
+        params.branchBreak = false;
+        Check(!FracturePlanner::PlanFracture(bush, params).empty(), "Bush plan still works with branch break off");
+    }
+}
+
+int main()
+{
+    TestWatertightBoxSliceAndCaps();
+    TestConcaveLShapedEarClipping();
+    TestTreeFellingAndRecursiveLogChopping();
+    TestRockAndTableShatterAndExtentSafety();
+    TestClassifierProtectionsAndOverrides();
+    TestIniParsingRoundTrip();
+    TestRockChippingPreservesCoreAndSpawnsChips();
+    TestBushClassificationAndZeroCollisionRules();
+    TestBranchSplitBreaksBushIntoFronds();
+
+    if (g_failures == 0) {
+        std::cout << "[FluggegecheimenTests] All 9 unit test suites PASSED.\n";
+        return 0;
+    }
+    std::cerr << "[FluggegecheimenTests] FAILED suites: " << g_failures << "\n";
+    return 1;
+}
