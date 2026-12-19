@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace Fluggegecheimen
 {
@@ -57,9 +58,21 @@ namespace Fluggegecheimen
         const char*            reason{ "" };
     };
 
+    enum class SignRole : std::uint8_t
+    {
+        None,
+        Board,  // hangs on something
+        Post    // can hold boards
+    };
+
     class ObjectClassifier
     {
     public:
+        // Sizes are the model's own (unrotated) bounds. A post and its boards are separate objects that often share
+        // a folder and name, so the shape decides. Posts need not be named like a sign: any tall, thin object is one.
+        [[nodiscard]] static SignRole ClassifySign(std::string_view editorId, std::string_view modelPath,
+                                                   float sizeX, float sizeY, float sizeZ);
+
         [[nodiscard]] static ClassificationResult Classify(
             const ObjectDescriptor& desc,
             const Settings&         settings,

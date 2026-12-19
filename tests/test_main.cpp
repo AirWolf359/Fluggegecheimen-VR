@@ -609,6 +609,28 @@ namespace
         Check(s.vrWeaponLengthScale <= 3.0f, "VR weapon length is clamped");
         cfg.ResetToDefaults();
     }
+
+    void TestSignRoles()
+    {
+        using Fluggegecheimen::SignRole;
+        const auto role = [](const char* model, float x, float y, float z) {
+            return Fluggegecheimen::ObjectClassifier::ClassifySign("", model, x, y, z);
+        };
+        Check(role("Clutter\\Signage\\RoadSigns\\RoadSignPost01.nif", 24, 24, 220) == SignRole::Post, "Sign post by shape");
+        Check(role("Clutter\\Signage\\RoadSigns\\Base.nif", 190, 20, 200) == SignRole::Post, "Sign post with an arm");
+        Check(role("Clutter/Signage/RoadSigns/Whiterun01.nif", 100, 8, 24) == SignRole::Board, "Board in the same folder");
+        Check(role("Clutter\\RoadSignPostWhiterun.nif", 100, 8, 24) == SignRole::Board, "A flat board stays a board despite its name");
+        Check(role("Clutter\\WoodPole.nif", 12, 12, 200) == SignRole::Post, "Plain pole can hold signs");
+        Check(role("Clutter\\Barrel01.nif", 60, 60, 90) == SignRole::None, "Barrel is no post");
+        Check(role("Clutter\\Signage\\Broken.nif", 0, 0, 0) == SignRole::None, "No bounds, no role");
+
+        auto& cfg = Fluggegecheimen::Config::GetSingleton();
+        cfg.ResetToDefaults();
+        Check(cfg.GetSettings().signsHangOnPost, "Signs hang on posts by default");
+        cfg.LoadFromIniString("bSignsHangOnPost=false\n");
+        Check(!cfg.GetSettings().signsHangOnPost, "bSignsHangOnPost is read");
+        cfg.ResetToDefaults();
+    }
 }
 
 int main()
@@ -623,9 +645,10 @@ int main()
     TestBushClassificationAndZeroCollisionRules();
     TestBranchSplitBreaksBushIntoFronds();
     TestVRSwingTracker();
+    TestSignRoles();
 
     if (g_failures == 0) {
-        std::cout << "[FluggegecheimenTests] All 10 unit test suites PASSED.\n";
+        std::cout << "[FluggegecheimenTests] All 11 unit test suites PASSED.\n";
         return 0;
     }
     std::cerr << "[FluggegecheimenTests] FAILED suites: " << g_failures << "\n";

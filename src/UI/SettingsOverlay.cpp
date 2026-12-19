@@ -676,6 +676,7 @@ namespace Fluggegecheimen::UI
         ImGui::SliderFloat(Tr(ru, "Min plant height to break (0 = off)", "Мин. высота растения для ломания (0 = выкл)"), &g_editSettings.plantMinHeight, 0.0f, 200.0f, "%.0f");
         ImGui::Checkbox(Tr(ru, "Items standing on a broken object fall", "Предметы на разрушенном объекте падают"), &g_editSettings.dropSupportedItems);
         ImGui::Checkbox(Tr(ru, "Breakable statics standing on it break too", "Ломаемая статика на нём ломается вместе с ним"), &g_editSettings.breakSupportedStatics);
+        ImGui::Checkbox(Tr(ru, "Signs break only together with their post", "Вывески ломаются только вместе со столбом"), &g_editSettings.signsHangOnPost);
         ImGui::Checkbox(Tr(ru, "Felled tree: boughs sink into the ground", "Срубленное дерево: ветки уходят под землю"), &g_editSettings.treeBranchesSink);
         HelpMarker(Tr(ru, "Bushes fly apart as real boughs and leaf clusters, and a felled tree sheds part of its crown, instead of being cut by planes.", "Кусты разлетаются настоящими ветками и пучками листвы, а поваленное дерево теряет часть кроны, вместо нарезки плоскостями."));
         ImGui::SliderInt(Tr(ru, "Max branch pieces", "Макс. веток с растения"), &g_editSettings.maxBranchPieces, 1, 48);

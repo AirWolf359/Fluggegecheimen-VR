@@ -4,7 +4,16 @@ Modified version of Fluggegecheimen 1.3.0 (GPL-3.0-or-later, by Alhimik), ported
 Version 1.3.4 was released without source in the material used here, so its changes are not included.
 
 **Status:** test build, not an official release. test1 ran in the game for about 17 minutes without a crash; test2 for
-about 9 minutes. The test3 changes below are not tested in the game yet. Try it on a spare save first.
+about 9 minutes; test3 was tried indoors and its pieces are visible in Dragonsreach. The test4 changes below are not
+tested in the game yet. Try it on a spare save first.
+
+## Changes in test4
+
+test3 combined with "1.3.0-vr2", made by another modlist developer on top of test1:
+
+- A sign on a breakable post only wobbles when hit, and breaks when its post does (`bSignsHangOnPost`, on by default).
+  The log says `Sign held by its post` and names the post. Any tall, thin breakable object touching a sign counts as one.
+- Braziers and lanterns never break. This is a rule in `Fluggegecheimen_overrides.json`, so install that file too.
 
 ## Changes in test3
 
