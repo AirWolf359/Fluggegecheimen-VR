@@ -97,6 +97,7 @@ namespace Fluggegecheimen
         // [Physics]
         int   maxActiveShards{ 192 };
         int   maxShardsPerBreak{ 24 };
+        int   maxBreaksPerFrame{ 2 };  // more objects than this wait for the next frames; 0 = no limit
         float shardLifetimeSec{ 45.0f };
         float shardMassScale{ 3.87f };
         float impulseMultiplier{ 0.6f };

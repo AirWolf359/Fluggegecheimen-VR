@@ -27,12 +27,24 @@ namespace Fluggegecheimen
         Furniture = 40,
         Weapon = 41,
         Potion = 46,
-        ActorCharacter = 62
+        ActorCharacter = 62,
+
+        // Things in flight and passing effects. The first group are base objects, the second placed references.
+        Projectile = 0x32,
+        Hazard = 0x33,
+        EffectShader = 0x55,
+        Explosion = 0x57,  // both the base object and the live explosion
+        Debris = 0x58,
+        ArtObject = 0x7D,
+        ProjectileMissile = 0x3F,  // first of the projectile references: missile, arrow, grenade, beam, flame, cone, barrier
+        ProjectileBarrier = 0x45,  // last of them
+        PlacedHazard = 0x46
     };
 
     struct ObjectDescriptor
     {
-        std::uint8_t  formType{ 0 };
+        std::uint8_t  formType{ 0 };     // of the base object
+        std::uint8_t  refFormType{ 0 };  // of the reference itself: a flying arrow is not a plain reference
         std::string   editorId;
         std::string   modelPath;
         std::string   displayName;
@@ -77,6 +89,9 @@ namespace Fluggegecheimen
             const ObjectDescriptor& desc,
             const Settings&         settings,
             const OverrideDatabase& overrides);
+
+        // A projectile, explosion, hazard or effect: the game owns these and deletes them itself
+        [[nodiscard]] static bool IsTransientEffect(std::uint8_t formType);
 
         // Can other objects stand on this one? Not on a growing tree or bush: its bounds include the whole
         // crown, so everything under the branches would count as standing on it.

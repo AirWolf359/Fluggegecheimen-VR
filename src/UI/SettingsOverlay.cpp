@@ -725,6 +725,7 @@ namespace Fluggegecheimen::UI
         const bool ru = (g_editSettings.language == 1);
         ImGui::SliderInt(Tr(ru, "Max Active Shards Pool", "Лимит активных осколков"), &g_editSettings.maxActiveShards, 16, 256);
         ImGui::SliderInt(Tr(ru, "Max Shards Per Break", "Лимит за разлом"), &g_editSettings.maxShardsPerBreak, 2, 32);
+        ImGui::SliderInt(Tr(ru, "Objects Breaking Per Frame (0 = no limit)", "Разрушений за кадр (0 = без лимита)"), &g_editSettings.maxBreaksPerFrame, 0, 16);
         ImGui::SliderFloat(Tr(ru, "Debris Lifetime (s, 0=keep)", "Время жизни (с, 0=всегда)"), &g_editSettings.shardLifetimeSec, 0.0f, 300.0f, "%.0f s");
         ImGui::SliderFloat(Tr(ru, "Mass Scale", "Множитель массы"), &g_editSettings.shardMassScale, 0.2f, 5.0f, "%.2fx");
         ImGui::SliderFloat(Tr(ru, "Hit Impulse Multiplier", "Импульс от удара"), &g_editSettings.impulseMultiplier, 0.2f, 4.0f, "%.2fx");

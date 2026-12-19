@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 VR test5 (modified version)
+- Arrows in flight, explosions, hazards and spell effects can no longer be broken.
+- At most `iMaxBreaksPerFrame` objects (2) break in one frame; the rest follow in the next frames.
+- Projectiles and explosions are kept alive while the mod looks at them.
+
 ## 1.3.0 VR test4 (modified version, 2026-12-19)
 - Combines 1.3.0-vr2 below (which was based on test1) with the test2 and test3 fixes. See `VR_PORT.md`.
 

@@ -158,6 +158,8 @@ namespace Fluggegecheimen
         std::scoped_lock lock(mutex_);
         healthMap_.clear();
         asyncPendingJobs_.clear();
+        breakQueue_.Clear();
+        loggedBacklog_ = false;
         carvedRocks_.clear();
         activeWobbles_.clear();
         Physics::ShardManager::GetSingleton().ClearAllShards();
@@ -182,6 +184,7 @@ namespace Fluggegecheimen
         auto* obj3D = ref->Get3D();
         auto* cell = ref->GetParentCell();
 
+        desc.refFormType = static_cast<std::uint8_t>(ref->GetFormType());
         desc.hasMesh3D = (obj3D != nullptr);
         desc.isInteriorCell = cell ? cell->IsInteriorCell() : false;
         desc.isDisabled = ref->IsDisabled() || ref->IsMarkedForDeletion();
@@ -392,8 +395,8 @@ namespace Fluggegecheimen
                 return;
             }
         }
-        spdlog::info("Impact: ref=0x{:08X} src={} dmg={:.1f} player={} model='{}'",
-                     refId, impact.source, impact.damage, impact.isPlayerCause, desc.modelPath);
+        spdlog::info("Impact: ref=0x{:08X} src={} dmg={:.1f} player={} type={:02X}/{:02X} model='{}'",
+                     refId, impact.source, impact.damage, impact.isPlayerCause, desc.refFormType, desc.formType, desc.modelPath);
 
         // ICARUS-style rocks: every hit knocks flakes off; medium rocks shatter after N hits, huge ones never.
         const bool flakeRock = settings.rockFlakes && cls.kind == Geom::DestructibleKind::Rock &&
@@ -508,10 +511,9 @@ namespace Fluggegecheimen
         const Geom::Vec3&      hitDirWorld,
         float                  impactScale,
         bool                   flakeOnly,
-        bool                   rockFullShatter)
+        bool                   rockFullShatter,
+        bool                   breakNext)
     {
-        // The pieces copy the object's shaders: take our inspector tint off first
-        BreakHighlighter::GetSingleton().ClearRef(ref->GetFormID());
         auto* obj3D = ref->Get3D();
         auto* base = ref->GetBaseObject();
         auto* cell = ref->GetParentCell();
@@ -539,15 +541,58 @@ namespace Fluggegecheimen
                    static_cast<std::uint64_t>(base->GetFormID()) ^
                    static_cast<std::uint64_t>(asyncJobSeq_);
 
+        {
+            std::scoped_lock lock(mutex_);
+            for (const auto& [jid, pending] : asyncPendingJobs_) {
+                if (pending.refFormID == job.refFormID) {
+                    return;  // already on its way (two broken objects can have held up the same one)
+                }
+            }
+            asyncPendingJobs_[asyncJobSeq_++] = job;
+        }
+        if (breakNext) {
+            breakQueue_.PushFront(std::move(job));
+        } else {
+            breakQueue_.Push(std::move(job));
+        }
+    }
+
+    void DestructionController::ForgetPendingJob(RE::FormID refFormID)
+    {
+        std::scoped_lock lock(mutex_);
+        std::erase_if(asyncPendingJobs_, [&](const auto& kv) { return kv.second.refFormID == refFormID; });
+    }
+
+    void DestructionController::StartQueuedFractures()
+    {
+        while (auto job = breakQueue_.TakeNext()) {
+            StartFracture(std::move(*job));
+        }
+        const bool backlog = breakQueue_.Size() > 0;
+        if (backlog && !loggedBacklog_) {
+            spdlog::info("DestructionController: many objects broke at once, {} wait for the next frames.", breakQueue_.Size());
+        }
+        loggedBacklog_ = backlog;
+    }
+
+    void DestructionController::StartFracture(PendingRefDestruction job)
+    {
+        // It may have waited a few frames: the object can be gone or unloaded by now, or have moved
+        auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(job.refFormID);
+        auto* obj3D = ref ? ref->Get3D() : nullptr;
+        auto* base = ref ? ref->GetBaseObject() : nullptr;
+        if (!obj3D || !base || ref->IsDisabled() || ref->IsMarkedForDeletion()) {
+            ForgetPendingJob(job.refFormID);
+            return;
+        }
+        job.refWorldTransform = obj3D->world;
+        // The pieces copy the object's shaders: take our inspector tint off first
+        BreakHighlighter::GetSingleton().ClearRef(job.refFormID);
+
         Geom::RawMesh syncMesh;
         std::vector<RE::NiPointer<RE::BSLightingShaderProperty>> dummyShaders;
         std::vector<RE::NiPointer<RE::NiAlphaProperty>> dummyAlphas;
 
-        // Queued first: a readback that fails at once reports it through the callback, which takes the job out again
-        {
-            std::scoped_lock lock(mutex_);
-            asyncPendingJobs_[asyncJobSeq_++] = job;
-        }
         const bool sync = Engine::MeshExtractor::GetSingleton().ExtractOrQueue(
             obj3D,
             base->GetFormID(),
@@ -557,17 +602,24 @@ namespace Fluggegecheimen
             dummyAlphas,
             [this, job](std::uint64_t, bool ok, Geom::RawMesh asyncMesh) {
                 if (ok) {
-                    ExecuteFractureWithMesh(job, asyncMesh);
+                    if (breakQueue_.TryBreak()) {
+                        ExecuteFractureWithMesh(job, asyncMesh);
+                    } else {
+                        breakQueue_.PushFront(job);  // next frame; the mesh is in the cache now
+                    }
                 } else {
                     // Without this the failed job stayed queued and the object could never break again.
-                    std::scoped_lock lock(mutex_);
-                    std::erase_if(asyncPendingJobs_, [&](const auto& kv) { return kv.second.refFormID == job.refFormID; });
+                    ForgetPendingJob(job.refFormID);
                     spdlog::warn("DestructionController: mesh readback failed for ref=0x{:08X}.", job.refFormID);
                 }
             });
 
         if (sync) {
-            ExecuteFractureWithMesh(job, syncMesh);
+            if (breakQueue_.TryBreak()) {
+                ExecuteFractureWithMesh(job, syncMesh);
+            } else {
+                breakQueue_.PushFront(std::move(job));
+            }
         }
     }
 
@@ -780,7 +832,7 @@ namespace Fluggegecheimen
                 const auto cls = ClassifyReference(st);
                 if (cls.destructible) {
                     const auto& sp = st->GetPosition();
-                    BeginFractureRef(st, cls.kind, Geom::Vec3{ sp.x, sp.y, sp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false);
+                    BeginFractureRef(st, cls.kind, Geom::Vec3{ sp.x, sp.y, sp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false, true);
                 }
             }
         }
@@ -791,7 +843,7 @@ namespace Fluggegecheimen
                          held ? "still hangs on another post" : cls.destructible ? "breaks with it" : cls.reason);
             if (!held && cls.destructible) {
                 const auto& sp = sign->GetPosition();
-                BeginFractureRef(sign, cls.kind, Geom::Vec3{ sp.x, sp.y, sp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false);
+                BeginFractureRef(sign, cls.kind, Geom::Vec3{ sp.x, sp.y, sp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false, true);
             }
         }
         if (!looseOnTop.empty() || !staticsOnTop.empty()) {
@@ -1555,9 +1607,11 @@ namespace Fluggegecheimen
             BreakHighlighter::GetSingleton().ClearAll();
             highlightApplied_ = false;
         }
+        breakQueue_.BeginFrame(Config::GetSingleton().GetSettings().maxBreaksPerFrame);
         Engine::MeshExtractor::GetSingleton().ProcessCompletedOnMainThread();
         Engine::GroundDents::GetSingleton().Tick();
         HitDetector::GetSingleton().PollMainUpdate(deltaSeconds);
+        StartQueuedFractures();
 
         float currentGameDay = 0.0f;
         if (const auto* cal = RE::Calendar::GetSingleton()) {
