@@ -1,8 +1,12 @@
-# Fluggegecheimen
+# Fluggegecheimen VR
+
+> **Unofficial test version for Skyrim VR 1.4.15.** The original mod, Fluggegecheimen, is by **Alhimik**; this is a
+> modified version of its 1.3.0 source and is not made or supported by them. Please don't report problems with it to
+> the original author. What changed, how to install and how to test: [docs/VR_PORT.md](docs/VR_PORT.md).
+
+The original description follows.
 
 GPL-3.0-or-later SKSE64 procedural 3D mesh destruction and tree felling plugin for **Skyrim SE 1.5.97** and **AE 1.6.1170** (single Address Library DLL, zero `.esp` required).
-
-**This copy is a modified version that adds a Skyrim VR 1.4.15 build.** See `docs/VR_PORT.md`.
 
 ## Features
 - **True Procedural 3D Geometry Slicing**: Reads live geometry (`BSGraphics::TriShape` CPU or D3D11 staging buffer), slices along impact-driven planes, closes open cut faces with planar-UV ear-triangulated caps, and spawns independent `BSTriShape` visuals backed by `hkpRigidBody` + `hkpBoxShape`.
