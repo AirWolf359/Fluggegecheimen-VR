@@ -86,6 +86,10 @@ namespace Fluggegecheimen
         DestructionController() = default;
 
         void CollectSupported(RE::TESObjectREFR* ref, std::vector<RE::TESObjectREFR*>& loose, std::vector<RE::TESObjectREFR*>& statics) const;
+        // The intact, breakable post this sign hangs on (nullptr: not a sign, or nothing holds it)
+        RE::TESObjectREFR* FindSignPost(RE::TESObjectREFR* sign, const RE::TESObjectREFR* ignore = nullptr) const;
+        // The signs hanging on this post
+        std::vector<RE::TESObjectREFR*> CollectHangingSigns(RE::TESObjectREFR* post) const;
         void                       RefreshHighlightMarks();
         std::atomic<bool>          highlightEnabled_{ false };
         std::atomic<RE::FormID>    selectedRef_{ 0 };

@@ -28,6 +28,10 @@
   ],
   "overrides": [
     {
+      "pattern": "brazier|lantern",
+      "category": "None"
+    },
+    {
       "pattern": "bush|shrub|fern|thicket|bramble|heather|juniper|flora|briar|clover|gorse|snowberry|nightshade|deathbell|thistle|lavender|tundracotton|mountainflower|canis|jazbay|plants\\",
       "category": "Bush",
       "healthScale": 0.35

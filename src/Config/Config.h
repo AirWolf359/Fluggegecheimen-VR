@@ -59,6 +59,7 @@ namespace Fluggegecheimen
         float potteryHealthMultiplier{ 0.45f };
         float plantMinHeight{ 102.0f };    // plants lower than this do not break (0 = off)
         bool  dropSupportedItems{ true };    // loose items standing on / inside a broken object fall down
+        bool  signsHangOnPost{ true };       // a sign on a breakable post cannot be broken itself; it goes when its post goes
         bool  breakSupportedStatics{ true }; // breakable static objects standing on it break with it (others stay)
         bool  treeBranchesSink{ true };   // boughs of a felled tree drop through the ground; only the trunk stays
         bool  branchBreak{ true };        // bushes and tree crowns break along their natural boughs

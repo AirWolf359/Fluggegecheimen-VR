@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0-vr2 (modified version, 2026-12-19)
+- Signs on a breakable post no longer break on their own; they break together with the post (`bSignsHangOnPost`).
+- Braziers and lanterns never break (rule in `Fluggegecheimen_overrides.json`).
+
 ## 1.3.0-vr1 (modified version, 2026-12-18)
 - Skyrim VR 1.4.15 build (`FLUGGEGECHEIMEN_VR`), with hits from real controller swings. See `VR_PORT.md`.
 - Built-in defaults now match the 1.3.4 INI: one-hit breaking off, English menu.

@@ -47,6 +47,34 @@ namespace Fluggegecheimen
         }
     }
 
+    SignRole ObjectClassifier::ClassifySign(std::string_view editorId, std::string_view modelPath,
+                                            float sizeX, float sizeY, float sizeZ)
+    {
+        constexpr float kMinPostHeight = 80.0f;
+        const float     wide = std::max(sizeX, sizeY);
+        if (wide <= 0.0f && sizeZ <= 0.0f) {
+            return SignRole::None;
+        }
+        std::string model = ToLower(modelPath);
+        std::replace(model.begin(), model.end(), '/', '\\');
+        const std::string edid = ToLower(editorId);
+        const std::string names = edid + " " + model;
+        const bool        isSign = ContainsAny(names, { "roadsign", "signpost", "shopsign", "signage", "sign0", "\\sign" });
+        if (!isSign) {
+            return (sizeZ >= kMinPostHeight && sizeZ >= wide * 2.0f) ? SignRole::Post : SignRole::None;
+        }
+        // Posts with arms are nearly as wide as tall
+        if (sizeZ >= kMinPostHeight && sizeZ >= wide * 0.8f) {
+            return SignRole::Post;
+        }
+        const auto        slash = model.rfind('\\');
+        const std::string file = edid + " " + (slash == std::string::npos ? model : model.substr(slash + 1));
+        if (sizeZ >= kMinPostHeight && ContainsAny(file, { "post", "pole", "pillar" })) {
+            return SignRole::Post;
+        }
+        return SignRole::Board;
+    }
+
     ClassificationResult ObjectClassifier::Classify(
         const ObjectDescriptor& desc,
         const Settings&         settings,

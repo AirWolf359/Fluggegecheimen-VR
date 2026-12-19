@@ -366,6 +366,18 @@ namespace Fluggegecheimen
             std::scoped_lock lock(lastHitMutex_);
             lastHitModel_ = desc.modelPath;
         }
+        if (settings.signsHangOnPost) {
+            if (const auto* post = FindSignPost(ref)) {
+                static std::unordered_set<RE::FormID> s_loggedSigns;
+                if (s_loggedSigns.size() < 4096 && s_loggedSigns.insert(refId).second) {
+                    spdlog::info("Sign held by its post: ref=0x{:08X} model='{}' post=0x{:08X}.", refId, desc.modelPath, post->GetFormID());
+                }
+                if (settings.hitWobbleFeedback) {
+                    ApplyWobbleVisual(ref, impact.hitDirWorld);
+                }
+                return;
+            }
+        }
         spdlog::info("Impact: ref=0x{:08X} src={} dmg={:.1f} player={} model='{}'",
                      refId, impact.source, impact.damage, impact.isPlayerCause, desc.modelPath);
 
@@ -722,6 +734,11 @@ namespace Fluggegecheimen
         if (settings.dropSupportedItems || settings.breakSupportedStatics) {
             CollectSupported(ref, looseOnTop, staticsOnTop);
         }
+        std::vector<RE::TESObjectREFR*> hangingSigns;
+        if (settings.signsHangOnPost) {
+            hangingSigns = CollectHangingSigns(ref);
+            std::erase_if(staticsOnTop, [&](auto* st) { return std::find(hangingSigns.begin(), hangingSigns.end(), st) != hangingSigns.end(); });
+        }
 
         // Critical physics sequence: remove intact object's collision & hide BEFORE spawning shard rigid bodies!
         RE::NiNode* parentNode = ResolveAttachParent(cell, ref->Get3D());
@@ -744,6 +761,16 @@ namespace Fluggegecheimen
                     const auto& sp = st->GetPosition();
                     BeginFractureRef(st, cls.kind, Geom::Vec3{ sp.x, sp.y, sp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false);
                 }
+            }
+        }
+        for (auto* sign : hangingSigns) {
+            const auto cls = ClassifyReference(sign);
+            const bool held = FindSignPost(sign, ref) != nullptr;  // by a second post
+            spdlog::info("DestructionController: post 0x{:08X} broke, sign 0x{:08X} {}.", job.refFormID, sign->GetFormID(),
+                         held ? "still hangs on another post" : cls.destructible ? "breaks with it" : cls.reason);
+            if (!held && cls.destructible) {
+                const auto& sp = sign->GetPosition();
+                BeginFractureRef(sign, cls.kind, Geom::Vec3{ sp.x, sp.y, sp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false);
             }
         }
         if (!looseOnTop.empty() || !staticsOnTop.empty()) {
@@ -1348,6 +1375,81 @@ namespace Fluggegecheimen
             }
             return RE::BSContainer::ForEachResult::kContinue;
         });
+    }
+
+    namespace
+    {
+        SignRole GetSignRole(RE::TESObjectREFR* r)
+        {
+            auto* base = r ? r->GetBaseObject() : nullptr;
+            auto* bo = base ? base->As<RE::TESBoundObject>() : nullptr;
+            if (!bo) {
+                return SignRole::None;
+            }
+            switch (base->GetFormType()) {
+            case RE::FormType::Static:
+            case RE::FormType::MovableStatic:
+            case RE::FormType::Activator:
+                break;
+            default:
+                return SignRole::None;
+            }
+            const char* edid = base->GetFormEditorID();
+            const auto* model = base->As<RE::TESModel>();
+            const char* path = model ? model->GetModel() : nullptr;
+            const auto& lo = bo->boundData.boundMin;
+            const auto& hi = bo->boundData.boundMax;
+            const float sc = r->GetScale();
+            return ObjectClassifier::ClassifySign(edid ? edid : "", path ? path : "", static_cast<float>(hi.x - lo.x) * sc,
+                                                  static_cast<float>(hi.y - lo.y) * sc, static_cast<float>(hi.z - lo.z) * sc);
+        }
+
+        // References near this one whose bounds touch it (small gap allowed: boards are nailed on, not merged)
+        std::vector<RE::TESObjectREFR*> CollectTouching(RE::TESObjectREFR* ref, SignRole role, const RE::TESObjectREFR* ignore)
+        {
+            constexpr float                 kGap = 10.0f;
+            std::vector<RE::TESObjectREFR*> out;
+            RE::NiPoint3                    lo, hi;
+            auto*                           tes = RE::TES::GetSingleton();
+            if (!tes || !RefWorldBox(ref, lo, hi)) {
+                return out;
+            }
+            // Origins can be far apart: a post's is at its foot, a sign's at its nails
+            tes->ForEachReferenceInRange(ref, 600.0f, [&](RE::TESObjectREFR* r) {
+                if (!r || r == ref || r == ignore || r->IsDisabled() || r->IsMarkedForDeletion() || !r->Get3D() || GetSignRole(r) != role) {
+                    return RE::BSContainer::ForEachResult::kContinue;
+                }
+                RE::NiPoint3 l2, h2;
+                if (RefWorldBox(r, l2, h2) && l2.x <= hi.x + kGap && h2.x >= lo.x - kGap && l2.y <= hi.y + kGap && h2.y >= lo.y - kGap &&
+                    l2.z <= hi.z + kGap && h2.z >= lo.z - kGap) {
+                    out.push_back(r);
+                }
+                return RE::BSContainer::ForEachResult::kContinue;
+            });
+            return out;
+        }
+    }
+
+    RE::TESObjectREFR* DestructionController::FindSignPost(RE::TESObjectREFR* sign, const RE::TESObjectREFR* ignore) const
+    {
+        if (GetSignRole(sign) != SignRole::Board) {
+            return nullptr;
+        }
+        for (auto* post : CollectTouching(sign, SignRole::Post, ignore)) {
+            // A post that cannot break would make the sign unbreakable for good
+            if (ClassifyReference(post).destructible) {
+                return post;
+            }
+        }
+        return nullptr;
+    }
+
+    std::vector<RE::TESObjectREFR*> DestructionController::CollectHangingSigns(RE::TESObjectREFR* post) const
+    {
+        if (GetSignRole(post) != SignRole::Post) {
+            return {};
+        }
+        return CollectTouching(post, SignRole::Board, nullptr);
     }
 
     void DestructionController::SetHighlightEnabled(bool on)
