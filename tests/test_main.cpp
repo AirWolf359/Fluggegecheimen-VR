@@ -1,6 +1,7 @@
 #include "Config/Config.h"
 #include "Destruction/VRSwingTracker.h"
 #include "Destruction/BreakQueue.h"
+#include "Geometry/FloorGuard.h"
 #include "Destruction/ObjectClassifier.h"
 #include "Geometry/BranchSplitter.h"
 #include "Geometry/FracturePlanner.h"
@@ -703,6 +704,22 @@ namespace
         Check(cfg.GetSettings().maxBreaksPerFrame == 0, "iMaxBreaksPerFrame is clamped");
         cfg.ResetToDefaults();
     }
+
+    void TestFloorGuard()
+    {
+        Check(std::abs(Geom::BoxReachDown({ 0, 0, 1 }, { 10, 20, 3 }) - 3.0f) < 1e-4f, "Flat box reach");
+        Check(std::abs(Geom::BoxReachDown({ 0, -1, 0 }, { 10, 20, 3 }) - 20.0f) < 1e-4f, "Box on its side reach");
+        Check(Geom::FloorLift(50.0f, 5.0f, 0.0f) == 0.0f, "A piece above the floor stays where it is");
+        const float lift = Geom::FloorLift(1.0f, 5.0f, 0.0f);
+        Check(1.0f + lift - 5.0f > 0.0f && lift < 6.0f, "A piece in the floor is raised just onto it");
+        Check(-30.0f + Geom::FloorLift(-30.0f, 5.0f, 0.0f) - 5.0f > 0.0f, "A piece below the floor is raised onto it");
+        // Floors can report either side's normal
+        for (const float nz : { 1.0f, -1.0f }) {
+            const Vec3 p = Geom::BackThroughSurface({ 0, 0, 10 }, { 0, 0, 0 }, { 0, 0, nz }, 4.0f);
+            Check(std::abs(p.z - 4.0f) < 1e-4f, "A fallen piece goes back above the floor");
+        }
+        Check(Geom::BackThroughSurface({ -5, 0, 10 }, { 0, 0, 10 }, { 1, 0, 0 }, 4.0f).x < 0.0f, "A piece goes back to its side of a wall");
+    }
 }
 
 int main()
@@ -720,9 +737,10 @@ int main()
     TestSignRoles();
     TestProjectilesAndEffectsNeverBreak();
     TestBreakQueueSpreadsBursts();
+    TestFloorGuard();
 
     if (g_failures == 0) {
-        std::cout << "[FluggegecheimenTests] All 13 unit test suites PASSED.\n";
+        std::cout << "[FluggegecheimenTests] All 14 unit test suites PASSED.\n";
         return 0;
     }
     std::cerr << "[FluggegecheimenTests] FAILED suites: " << g_failures << "\n";

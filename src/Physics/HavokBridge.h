@@ -65,9 +65,26 @@ namespace Fluggegecheimen::Physics
         std::uint16_t systemGroup{ 0 };
     };
 
+    struct SolidHit
+    {
+        Geom::Vec3 point{};
+        Geom::Vec3 normal{};
+    };
+
     class HavokBridge
     {
     public:
+        // Half the size of the collision box a piece really gets (smaller than the piece itself)
+        static Geom::Vec3        ColliderHalfExtents(const BodySpawnDesc& desc);
+        // First floor, wall or other fixed surface between two points; loose objects and actors are passed
+        static bool              CastSolid(RE::bhkWorld* bhkWorld, const Geom::Vec3& from, const Geom::Vec3& to, SolidHit& outHit);
+        // Raises a new piece out of the floor. topZ = highest point of the break: the search starts there. Returns the lift.
+        static float             LiftOutOfFloor(RE::bhkWorld* bhkWorld, BodySpawnDesc& desc, float topZ);
+        static Geom::Vec3        GetBodyPosition(RE::bhkWorld* bhkWorld, const RE::hkpRigidBody* rb);
+        // Puts a body somewhere else, at rest. False: Havok was busy; the body leaves the world by itself soon, call again then.
+        static bool              MoveBody(RE::bhkWorld* bhkWorld, RE::hkpRigidBody* rb, const Geom::Vec3& posSkyrim);
+        // The layer for pieces the player walks through: the first debris layer that the game's filter lets land on floors
+        static std::uint32_t     DebrisLayer();
         static RE::hkpRigidBody* CreateBoxRigidBody(const BodySpawnDesc& desc);
         static bool              AddRigidBodyToWorld(RE::bhkWorld* bhkWorld, RE::hkpRigidBody* rb);
         static bool              RemoveRigidBodyFromWorld(RE::bhkWorld* bhkWorld, RE::hkpRigidBody* rb);

@@ -1,5 +1,6 @@
 #include "Physics/ShardManager.h"
 
+#include "Geometry/FloorGuard.h"
 #include "Physics/HavokBridge.h"
 
 namespace Fluggegecheimen::Physics
@@ -24,18 +25,64 @@ namespace Fluggegecheimen::Physics
         return id;
     }
 
+    void ShardManager::GuardAgainstFloor(ActiveShard& s)
+    {
+        auto* world = s.bhkWorld.get();
+        if (s.rescuePending) {
+            // Once Havok has taken the body out on its own, it can go back in at the right place
+            if (s.rigidBody->world && ++s.rescueWait % 60 != 0) {
+                return;
+            }
+            if (HavokBridge::MoveBody(world, s.rigidBody, s.rescuePos)) {
+                s.rescuePending = false;
+                s.guardPos = s.rescuePos;
+            }
+            return;
+        }
+        const Geom::Vec3 pos = HavokBridge::GetBodyPosition(world, s.rigidBody);
+        if (!pos.IsFinite() || (pos - s.guardPos).LengthSq() < 1.0f) {
+            return;  // resting: costs nothing
+        }
+        SolidHit hit{};
+        if (!HavokBridge::CastSolid(world, s.guardPos, pos, hit)) {
+            s.guardPos = pos;
+            return;
+        }
+        constexpr int kMaxRescues = 10;
+        if (++s.rescues > kMaxRescues) {
+            s.guarded = false;
+            return;
+        }
+        const float clearance = std::clamp(std::min({ s.halfExtents.x, s.halfExtents.y, s.halfExtents.z }), 3.0f, 12.0f);
+        s.rescuePos = Geom::BackThroughSurface(s.guardPos, hit.point, hit.normal, clearance);
+        static int s_logged = 0;
+        if (s_logged++ < 100) {
+            spdlog::info("ShardManager: piece {} went through a surface at ({:.0f},{:.0f},{:.0f}), normal z={:.2f}; put back (#{}).",
+                         s.id, hit.point.x, hit.point.y, hit.point.z, hit.normal.z, s.rescues);
+        }
+        if (HavokBridge::MoveBody(world, s.rigidBody, s.rescuePos)) {
+            s.guardPos = s.rescuePos;
+        } else {
+            s.rescuePending = true;
+            s.rescueWait = 0;
+        }
+    }
+
     void ShardManager::TickMainThread(float)
     {
         std::scoped_lock lock(mutex_);
         RetryPendingRemovalsLocked();
         const auto now = std::chrono::steady_clock::now();
+        auto*      player = RE::PlayerCharacter::GetSingleton();
+        auto*      playerCell = player ? player->GetParentCell() : nullptr;
 
         for (std::size_t i = 0; i < shards_.size();) {
             ActiveShard& s = shards_[i];
 
             // Verify parent cell / scene node is still valid
             auto* cell = s.cellFormID != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(s.cellFormID) : nullptr;
-            const bool cellUnloaded = (s.cellFormID != 0 && (!cell || !cell->IsAttached()));
+            // The cell the player stands in is never "unloaded", whatever state it reports
+            const bool cellUnloaded = (s.cellFormID != 0 && (!cell || (!cell->IsAttached() && cell != playerCell)));
 
             const float ageSec = std::chrono::duration<float>(now - s.spawnTime).count();
             bool expired = false;
@@ -62,6 +109,10 @@ namespace Fluggegecheimen::Physics
                 if (HavokBridge::ClearSystemGroup(liveWorld, s.rigidBody)) {
                     s.siblingCollideAfterSec = 0.0f;
                 }
+            }
+
+            if (s.rigidBody && s.guarded) {
+                GuardAgainstFloor(s);
             }
 
             if (s.rigidBody && s.visual.node && !s.persistentStump) {

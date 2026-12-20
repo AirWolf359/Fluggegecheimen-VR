@@ -1,3 +1,4 @@
+#include <limits>
 #include <unordered_set>
 #include "Destruction/DestructionController.h"
 #include "Destruction/BreakHighlighter.h"
@@ -54,6 +55,25 @@ namespace Fluggegecheimen
                         for (auto* node = fallbackObj->parent; node; node = node->parent) {
                             if (netimmerse_cast<RE::BSMultiBoundRoom*>(node)) {
                                 return node;
+                            }
+                        }
+                        // Objects in no room are registered one by one to be drawn; new pieces are not. Put them in the
+                        // room they are in, else in the player's (that one is drawn).
+                        const auto RoomAt = [&](const RE::NiPoint3& p) -> RE::NiNode* {
+                            for (const auto& room : ld->portalGraph->rooms) {
+                                const auto* bound = room ? room->GetRuntimeData().multiBound.get() : nullptr;
+                                if (bound && bound->data && bound->data->GetWithinPoint(p)) {
+                                    return room.get();
+                                }
+                            }
+                            return nullptr;
+                        };
+                        if (auto* room = RoomAt(fallbackObj->worldBound.center)) {
+                            return room;
+                        }
+                        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+                            if (auto* room = RoomAt(player->GetPosition() + RE::NiPoint3{ 0.0f, 0.0f, 60.0f })) {
+                                return room;
                             }
                         }
                         return fallbackObj->parent;
@@ -1004,6 +1024,16 @@ namespace Fluggegecheimen
             }
         }
 
+        float topZ = -std::numeric_limits<float>::max();
+        for (const auto& pshard : planned) {
+            topZ = std::max(topZ, (worldTransform.translate + worldTransform.rotate * ToNi(pshard.localOffset)).z);
+        }
+        // A chipped rock stays, with its collision: its flakes lie on it, not in a floor
+        const auto* sourceRef = RE::TESForm::LookupByID<RE::TESObjectREFR>(sourceRefFormID);
+        const bool  sourceGone = !sourceRef || sourceRef->IsDisabled();
+        int   liftedCount = 0;
+        float maxLift = 0.0f;
+
         for (auto& pshard : planned) {
             auto visual = Engine::RuntimeMeshBuilder::BuildShardNode(
                 device,
@@ -1015,7 +1045,7 @@ namespace Fluggegecheimen
                 continue;
             }
 
-            const Geom::Vec3 shardWorldPos = ToGeom(
+            Geom::Vec3 shardWorldPos = ToGeom(
                 worldTransform.translate + worldTransform.rotate * ToNi(pshard.localOffset));
             const Geom::Vec3 worldLinVel = RotateDir(worldTransform.rotate, pshard.linearVelocityLocal) * pshard.linearVelocityLocal.Length();
             const Geom::Vec3 worldAngVel = RotateDir(worldTransform.rotate, pshard.angularVelocityLocal) * pshard.angularVelocityLocal.Length();
@@ -1052,8 +1082,16 @@ namespace Fluggegecheimen
                                        ? static_cast<std::uint32_t>(RE::COL_LAYER::kStatic)
                                        : (solidPiece || !settings.debrisPassThroughPlayer)
                                              ? static_cast<std::uint32_t>(RE::COL_LAYER::kClutter)
-                                             : static_cast<std::uint32_t>(RE::COL_LAYER::kDebrisSmall);
+                                             : Physics::HavokBridge::DebrisLayer();
             bdesc.systemGroup = isStaticPiece ? 0 : breakSystemGroup;
+            const bool landsOnFloors = !isStaticPiece && !pshard.visualOnly && !pshard.sinkThrough;
+            if (landsOnFloors && sourceGone) {
+                if (const float lift = Physics::HavokBridge::LiftOutOfFloor(bhkWorld, bdesc, topZ); lift > 0.0f) {
+                    ++liftedCount;
+                    maxLift = std::max(maxLift, lift);
+                    shardWorldPos = bdesc.worldPosSkyrim;
+                }
+            }
 
             RE::hkpRigidBody* rb = nullptr;
             if (pshard.visualOnly) {
@@ -1107,6 +1145,8 @@ namespace Fluggegecheimen
                 telemetryAssigned = true;
             }
             active.spawnPosSkyrim = shardWorldPos;
+            active.guarded = landsOnFloors && rb != nullptr;
+            active.guardPos = shardWorldPos;
             active.rigidBody = rb;
             active.bhkWorld.reset(bhkWorld);
             active.visual = std::move(visual);
@@ -1125,6 +1165,10 @@ namespace Fluggegecheimen
 
             Physics::ShardManager::GetSingleton().SpawnShard(std::move(active), settings.maxActiveShards);
             ++spawnedCount;
+        }
+        if (liftedCount > 0) {
+            spdlog::info("DestructionController: {} of {} pieces started in the floor and were raised (up to {:.1f}).",
+                         liftedCount, spawnedCount, maxLift);
         }
 
         return spawnedCount;
