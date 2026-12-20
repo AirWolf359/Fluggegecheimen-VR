@@ -1,6 +1,7 @@
 #include "Physics/HavokBridge.h"
 
 #include "Engine/Addresses.h"
+#include "Geometry/FloorGuard.h"
 
 #include <algorithm>
 #include <cmath>
@@ -127,13 +128,11 @@ namespace Fluggegecheimen::Physics
             return nullptr;
         }
 
-        const float worldScale = RE::bhkWorld::GetWorldScale();
-        // Slightly shrink dynamic box colliders so sibling shards don't overlap and explode on spawn
-        const float heScale = desc.isStatic ? 1.0f : 0.76f;
-        const float minHalfHk = desc.isStatic ? 0.04f : 0.035f;
-        const float hx = std::max(desc.halfExtentsSkyrim.x * heScale * worldScale, minHalfHk);
-        const float hy = std::max(desc.halfExtentsSkyrim.y * heScale * worldScale, minHalfHk);
-        const float hz = std::max(desc.halfExtentsSkyrim.z * heScale * worldScale, minHalfHk);
+        const float      worldScale = RE::bhkWorld::GetWorldScale();
+        const Geom::Vec3 collider = ColliderHalfExtents(desc);
+        const float hx = collider.x * worldScale;
+        const float hy = collider.y * worldScale;
+        const float hz = collider.z * worldScale;
         const float minDim = std::min({ hx, hy, hz });
         const float convexRadius = std::clamp(minDim * 0.25f, 0.005f, 0.05f);
 
@@ -178,7 +177,10 @@ namespace Fluggegecheimen::Physics
 
             cinfo.motionType = 3;  // hkpMotion::MotionType::kBoxInertia
             cinfo.mass = mass;
-            cinfo.qualityType = -1;  // Let Havok auto-select motion quality
+            // MOVING: checked continuously against fixed surfaces. Left to itself Havok picks DEBRIS, which may skip
+            // through a thin floor between two physics steps. A rock flake starts inside its rock: checked continuously
+            // it was shot out of it.
+            cinfo.qualityType = desc.continuous ? 4 : -1;
             cinfo.inertiaTensor.col0 = RE::hkVector4(ix, 0.0f, 0.0f, 0.0f);
             cinfo.inertiaTensor.col1 = RE::hkVector4(0.0f, iy, 0.0f, 0.0f);
             cinfo.inertiaTensor.col2 = RE::hkVector4(0.0f, 0.0f, iz, 0.0f);
@@ -213,6 +215,157 @@ namespace Fluggegecheimen::Physics
         // hkpRigidBody took ownership reference to boxShape
         boxShape->RemoveReference();
         return rb;
+    }
+
+    Geom::Vec3 HavokBridge::ColliderHalfExtents(const BodySpawnDesc& desc)
+    {
+        const float worldScale = RE::bhkWorld::GetWorldScale();
+        // Slightly shrink dynamic box colliders so sibling shards don't overlap and explode on spawn
+        const float heScale = desc.isStatic ? 1.0f : 0.76f;
+        const float minHalf = (desc.isStatic ? 0.04f : 0.035f) / worldScale;
+        return { std::max(desc.halfExtentsSkyrim.x * heScale, minHalf),
+                 std::max(desc.halfExtentsSkyrim.y * heScale, minHalf),
+                 std::max(desc.halfExtentsSkyrim.z * heScale, minHalf) };
+    }
+
+    bool HavokBridge::CastSolid(RE::bhkWorld* bhkWorld, const Geom::Vec3& from, const Geom::Vec3& to, std::uint32_t pieceLayer,
+                                RE::FormID ignoreRef, SolidHit& outHit)
+    {
+        auto*       hkWorld = bhkWorld ? bhkWorld->GetWorld1() : nullptr;
+        const float length = (to - from).Length();
+        if (!hkWorld || !from.IsFinite() || !to.IsFinite() || length < 1e-3f) {
+            return false;
+        }
+        const float           scale = RE::bhkWorld::GetWorldScale();
+        const Geom::Vec3      dir = (to - from) / length;
+        Geom::Vec3            start = from;
+        const auto*           filter = RE::bhkCollisionFilter::GetSingleton();
+        const std::uint64_t   stoppedBy = filter && pieceLayer < 64 ? filter->layerBitfields[pieceLayer] : ~0ull;
+        RE::BSReadLockGuard   lock(bhkWorld->worldLock);
+        // Each turn passes one loose object, so the limit must be higher than a crowded pile
+        constexpr int kMaxPassed = 16;
+        for (int i = 0; i < kMaxPassed; ++i) {
+            RE::hkpWorldRayCastInput input{};
+            input.from = RE::hkVector4(start.x * scale, start.y * scale, start.z * scale, 0.0f);
+            input.to = RE::hkVector4(to.x * scale, to.y * scale, to.z * scale, 0.0f);
+            input.enableShapeCollectionFilter = true;
+            input.filterInfo.SetCollisionLayer(RE::COL_LAYER::kClutter);
+            RE::hkpWorldRayCastOutput output{};
+            hkWorld->CastRay(input, output);
+            if (!output.HasHit() || !output.rootCollidable) {
+                return false;
+            }
+            const Geom::Vec3 point = Geom::Lerp(start, to, std::clamp(output.hitFraction, 0.0f, 1.0f));
+            const auto       layer = output.rootCollidable->GetCollisionLayer();
+            // 1 = hkpWorldObject::BroadPhaseType entity; triggers and other phantoms are no rigid bodies
+            const auto*      body = output.rootCollidable->broadPhaseHandle.type == 1 ? output.rootCollidable->GetOwner<RE::hkpRigidBody>() : nullptr;
+            const bool       fixed = layer == RE::COL_LAYER::kStatic || layer == RE::COL_LAYER::kTerrain || layer == RE::COL_LAYER::kGround ||
+                               (body && body->motion.type == RE::hkpMotion::MotionType::kFixed);
+            const bool       solid = fixed && Geom::LayerStops(stoppedBy, static_cast<std::uint32_t>(layer));
+            // Pieces start inside the object they come from: a chipped rock keeps its collision
+            // (no userData: one of our own pieces)
+            const auto*      hitRef = solid && body && body->userData ? RE::TESHavokUtilities::FindCollidableRef(*output.rootCollidable) : nullptr;
+            const RE::FormID hitID = hitRef ? hitRef->GetFormID() : 0;
+            if (solid && (hitID == 0 || hitID != ignoreRef)) {
+                alignas(16) float n[4]{};
+                _mm_store_ps(n, output.normal.quad);
+                outHit.point = point;
+                outHit.normal = { n[0], n[1], n[2] };
+                outHit.layer = static_cast<int>(layer);
+                outHit.refFormID = hitID;
+                return true;
+            }
+            start = point + dir * 1.0f;
+            if ((to - start).Dot(dir) <= 0.0f) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    float HavokBridge::LiftOutOfFloor(RE::bhkWorld* bhkWorld, BodySpawnDesc& desc, float searchTopZ, RE::FormID ignoreRef, SolidHit& outHit)
+    {
+        const auto&      r = desc.worldRotSkyrim.entry;
+        const float      reach = Geom::BoxReachDown({ r[2][0], r[2][1], r[2][2] }, ColliderHalfExtents(desc));
+        const Geom::Vec3 pos = desc.worldPosSkyrim;
+        const float      bottomZ = pos.z - reach - 0.5f;
+        if (bottomZ >= searchTopZ) {
+            return 0.0f;  // all of it is well above the floor
+        }
+        if (!CastSolid(bhkWorld, { pos.x, pos.y, searchTopZ }, { pos.x, pos.y, bottomZ }, desc.collisionLayer, ignoreRef, outHit) ||
+            std::abs(outHit.normal.z) < 0.5f) {
+            return 0.0f;  // nothing there, or a wall
+        }
+        const float lift = Geom::FloorLift(pos.z, reach, outHit.point.z);
+        desc.worldPosSkyrim.z += lift;
+        return lift;
+    }
+
+    Geom::Vec3 HavokBridge::GetBodyPosition(RE::bhkWorld* bhkWorld, const RE::hkpRigidBody* rb)
+    {
+        alignas(16) float pos[4]{};
+        if (bhkWorld) {
+            RE::BSReadLockGuard lock(bhkWorld->worldLock);
+            _mm_store_ps(pos, rb->motion.motionState.transform.translation.quad);
+        } else {
+            _mm_store_ps(pos, rb->motion.motionState.transform.translation.quad);
+        }
+        const float inv = RE::bhkWorld::GetWorldScaleInverse();
+        return { pos[0] * inv, pos[1] * inv, pos[2] * inv };
+    }
+
+    bool HavokBridge::MoveBody(RE::bhkWorld* bhkWorld, RE::hkpRigidBody* rb, const Geom::Vec3& posSkyrim)
+    {
+        if (!bhkWorld || !rb || !posSkyrim.IsFinite()) {
+            return false;
+        }
+        // Out of the world, moved, and back in: the broadphase then starts from the new place
+        rb->AddReference();
+        if (!RemoveRigidBodyFromWorld(bhkWorld, rb)) {
+            rb->RemoveReference();
+            return false;
+        }
+        const float   scale = RE::bhkWorld::GetWorldScale();
+        auto&         state = rb->motion.motionState;
+        auto&         swept = state.sweptTransform;
+        RE::hkVector4 pos(posSkyrim.x * scale, posSkyrim.y * scale, posSkyrim.z * scale, 0.0f);
+        alignas(16) float oldCenter[4]{};
+        _mm_store_ps(oldCenter, swept.centerOfMass0.quad);
+        state.transform.translation = pos;
+        // A box's centre of mass is its origin. W of centerOfMass0 is Havok's time stamp, so it stays.
+        swept.centerOfMass0 = RE::hkVector4(posSkyrim.x * scale, posSkyrim.y * scale, posSkyrim.z * scale, oldCenter[3]);
+        swept.centerOfMass1 = pos;
+        swept.rotation0 = swept.rotation1;
+        state.deltaAngle = RE::hkVector4(0.0f, 0.0f, 0.0f, 0.0f);
+        rb->motion.linearVelocity = RE::hkVector4(0.0f, 0.0f, 0.0f, 0.0f);
+        rb->motion.angularVelocity = RE::hkVector4(0.0f, 0.0f, 0.0f, 0.0f);
+        const bool added = AddRigidBodyToWorld(bhkWorld, rb);
+        rb->RemoveReference();
+        return added;
+    }
+
+    std::uint32_t HavokBridge::DebrisLayer()
+    {
+        static std::uint32_t s_layer = 0;
+        if (s_layer == 0) {
+            const auto* filter = RE::bhkCollisionFilter::GetSingleton();
+            if (!filter) {
+                return static_cast<std::uint32_t>(RE::COL_LAYER::kClutter);
+            }
+            const std::uint64_t floors = (1ull << static_cast<int>(RE::COL_LAYER::kStatic)) | (1ull << static_cast<int>(RE::COL_LAYER::kTerrain)) |
+                                         (1ull << static_cast<int>(RE::COL_LAYER::kGround));
+            s_layer = static_cast<std::uint32_t>(RE::COL_LAYER::kClutter);  // always lands, but the player bumps into it
+            for (const auto layer : { RE::COL_LAYER::kDebrisSmall, RE::COL_LAYER::kDebrisLarge }) {
+                const auto bits = filter->layerBitfields[static_cast<int>(layer)];
+                spdlog::info("HavokBridge: collision layer {} meets 0x{:016X}.", static_cast<int>(layer), bits);
+                if ((bits & floors) == floors) {
+                    s_layer = static_cast<std::uint32_t>(layer);
+                    break;
+                }
+            }
+            spdlog::info("HavokBridge: pieces use collision layer {}.", s_layer);
+        }
+        return s_layer;
     }
 
     bool HavokBridge::AddRigidBodyToWorld(RE::bhkWorld* bhkWorld, RE::hkpRigidBody* rb)

@@ -72,7 +72,7 @@ namespace Fluggegecheimen
         // User-triggered maintenance & diagnostics from Settings UI
         void                 RestoreAllBrokenObjects();
         void                 ClearAllActiveShards();
-        ClassificationResult ClassifyReference(RE::TESObjectREFR* ref, ObjectDescriptor* outDesc = nullptr) const;
+        ClassificationResult ClassifyReference(RE::TESObjectREFR* ref, ObjectDescriptor* outDesc = nullptr, bool decorationOnBroken = false) const;
         CrosshairTargetInfo  InspectCrosshairTarget() const;
         CrosshairTargetInfo  InspectRef(RE::TESObjectREFR* ref) const;
         // Inspector highlight: markers over breakable objects in range (refreshed on the main thread)

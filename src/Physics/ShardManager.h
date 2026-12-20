@@ -35,6 +35,13 @@ namespace Fluggegecheimen::Physics
         float                       remainingHealth{ 25.0f };
         float                       maxLifetimeSec{ 45.0f };
         float                       siblingCollideAfterSec{ 0.0f };
+        // Floor guard: a piece whose centre passes through a floor or wall is put back (not for sinking boughs)
+        bool                        guarded{ false };
+        bool                        rescuePending{ false };  // Havok was busy; rescuePos is tried again
+        int                         rescueWait{ 0 };
+        int                         rescues{ 0 };
+        Geom::Vec3                  guardPos{};
+        Geom::Vec3                  rescuePos{};
         float                       lastWakeSec{ -1.0f };  // >0: still in a no-collide group until this age
         std::chrono::steady_clock::time_point spawnTime{};
     };
@@ -110,6 +117,7 @@ namespace Fluggegecheimen::Physics
 
         void RetireShardLocked(ActiveShard&& shard);
         void RetryPendingRemovalsLocked();
+        static void GuardAgainstFloor(ActiveShard& s);
         void EvictOldestDebrisIfNeededLocked(int maxActivePoolSize);
 
         mutable std::mutex mutex_;

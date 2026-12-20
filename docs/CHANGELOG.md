@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0 VR test6 (modified version)
+Floor and room fixes made by H☬SE:
+- Pieces no longer fall through floors indoors: they start on the floor instead of in it, are checked continuously
+  against fixed surfaces, and are put back if they still get through.
+- Indoors, pieces of objects that belong to no room are attached to the room they are in, so they are drawn.
+- The debris collision layer is checked against the game's own collision table before it is used.
+- Pieces are never dropped as "unloaded" while the player is in their cell.
+
+Added while merging:
+- Rock flakes are not put back into the rock they came from, nor shot out of it.
+- Pieces are only put back when they went through something that can really stop them.
+- The floor is searched near the foot of the broken object, so pieces are no longer raised onto what stands on it.
+- Small decorations on broken furniture break with it even if their folder is protected (table runners in Dragonsreach).
+- The floor is found under piles of up to 15 loose objects (was 3).
+
 ## 1.3.0 VR test5 (modified version)
 - Arrows in flight, explosions, hazards and spell effects can no longer be broken.
 - At most `iMaxBreaksPerFrame` objects (2) break in one frame; the rest follow in the next frames.
@@ -9,6 +24,7 @@
 - Combines 1.3.0-vr2 below (which was based on test1) with the test2 and test3 fixes. See `VR_PORT.md`.
 
 ## 1.3.0-vr2 (modified version, 2026-12-19)
+Made by H☬SE.
 - Signs on a breakable post no longer break on their own; they break together with the post (`bSignsHangOnPost`).
 - Braziers and lanterns never break (rule in `Fluggegecheimen_overrides.json`).
 

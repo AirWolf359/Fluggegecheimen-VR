@@ -5,8 +5,27 @@ Version 1.3.4 was released without source in the material used here, so its chan
 
 **Status:** test build, not an official release. test1 ran in the game for about 17 minutes without a crash; test2 for
 about 9 minutes; test3 was tried indoors and its pieces are visible in Dragonsreach. test4 was played by two
-people and mostly did what it should, but the game froze once in a large fight; the cause is not known. The test5 changes
-below are not tested in the game yet. Try it on a spare save first.
+people and mostly did what it should, but the game froze once in a large fight; the cause is not known. test5 ran
+for about 15 minutes, including a brawl in Dragonsreach, without a freeze or an error. The first
+test6 build was played for 11 minutes without a crash, but raised some pieces far too high; the build after it
+(`VR test6b loaded`) fixes that and is not tested in the game yet. Try it on a spare save first.
+
+## Changes in test6
+
+Fixes by H☬SE for pieces that vanish or fall through the floor indoors:
+
+- Pieces start on the floor instead of in it, and are put back if they pass through a floor or wall.
+- Pieces of objects that belong to no room are attached to the room they are in, so the game draws them.
+- Pieces are kept as long as the player is in their cell.
+
+Added while merging:
+
+- What stood on broken furniture breaks with it, also when its folder is protected, like the table runners in
+  Dragonsreach. Walls, floors and quest objects stay. Anything left behind is logged as `stays although what it stood on broke`.
+
+Log lines to look for: `pieces use collision layer`, `started in the floor and were raised`, `went through a surface`.
+The object that broke is never counted as a floor or wall, so flakes are not pushed back into the rock they came from.
+Moving pieces now cost a little more; if big fights get slower, lower `iMaxActiveShards`.
 
 ## Changes in test5
 
@@ -19,7 +38,7 @@ below are not tested in the game yet. Try it on a spare save first.
 
 ## Changes in test4
 
-test3 combined with "1.3.0-vr2", made by another modlist developer on top of test1:
+test3 combined with "1.3.0-vr2", made by H☬SE on top of test1:
 
 - A sign on a breakable post only wobbles when hit, and breaks when its post does (`bSignsHangOnPost`, on by default).
   The log says `Sign held by its post` and names the post. Any tall, thin breakable object touching a sign counts as one.

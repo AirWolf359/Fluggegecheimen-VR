@@ -60,6 +60,7 @@ namespace Fluggegecheimen
         bool          isOwnedBedOrStation{ false };
         bool          isImportantUnique{ false };
         bool          hasMesh3D{ true };
+        bool          isDecorationOnBroken{ false };  // lies wholly on an object that just broke (see IsDecorationBox)
     };
 
     struct ClassificationResult
@@ -89,6 +90,9 @@ namespace Fluggegecheimen
             const ObjectDescriptor& desc,
             const Settings&         settings,
             const OverrideDatabase& overrides);
+
+        // Does this box lie on or in the other one, without reaching out of it? Walls and floors do reach out.
+        [[nodiscard]] static bool IsDecorationBox(const Geom::Vec3& lo, const Geom::Vec3& hi, const Geom::Vec3& supportLo, const Geom::Vec3& supportHi);
 
         // A projectile, explosion, hazard or effect: the game owns these and deletes them itself
         [[nodiscard]] static bool IsTransientEffect(std::uint8_t formType);

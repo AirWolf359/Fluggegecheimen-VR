@@ -63,11 +63,33 @@ namespace Fluggegecheimen::Physics
         bool         isStatic{ false };
         std::uint32_t collisionLayer{ 4 };  // kClutter by default
         std::uint16_t systemGroup{ 0 };
+        bool          continuous{ true };  // never skips through a thin floor; false for pieces that start inside something solid
+    };
+
+    struct SolidHit
+    {
+        Geom::Vec3 point{};
+        Geom::Vec3 normal{};
+        int        layer{ -1 };
+        RE::FormID refFormID{ 0 };  // 0: landscape, or none of the game's objects
     };
 
     class HavokBridge
     {
     public:
+        // Half the size of the collision box a piece really gets (smaller than the piece itself)
+        static Geom::Vec3        ColliderHalfExtents(const BodySpawnDesc& desc);
+        // First floor, wall or other fixed surface between two points that stops pieces on pieceLayer; loose objects,
+        // actors and the object ignoreRef are passed
+        static bool              CastSolid(RE::bhkWorld* bhkWorld, const Geom::Vec3& from, const Geom::Vec3& to, std::uint32_t pieceLayer,
+                                           RE::FormID ignoreRef, SolidHit& outHit);
+        // Raises a new piece out of the floor, looking down from searchTopZ. Returns the lift; outHit = that floor.
+        static float             LiftOutOfFloor(RE::bhkWorld* bhkWorld, BodySpawnDesc& desc, float searchTopZ, RE::FormID ignoreRef, SolidHit& outHit);
+        static Geom::Vec3        GetBodyPosition(RE::bhkWorld* bhkWorld, const RE::hkpRigidBody* rb);
+        // Puts a body somewhere else, at rest. False: Havok was busy; the body leaves the world by itself soon, call again then.
+        static bool              MoveBody(RE::bhkWorld* bhkWorld, RE::hkpRigidBody* rb, const Geom::Vec3& posSkyrim);
+        // The layer for pieces the player walks through: the first debris layer that the game's filter lets land on floors
+        static std::uint32_t     DebrisLayer();
         static RE::hkpRigidBody* CreateBoxRigidBody(const BodySpawnDesc& desc);
         static bool              AddRigidBodyToWorld(RE::bhkWorld* bhkWorld, RE::hkpRigidBody* rb);
         static bool              RemoveRigidBodyFromWorld(RE::bhkWorld* bhkWorld, RE::hkpRigidBody* rb);
