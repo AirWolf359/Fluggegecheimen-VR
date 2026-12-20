@@ -28,6 +28,7 @@ namespace Fluggegecheimen::Engine
         bool                                 hasNormals{ true };
         bool                                 hasTangents{ true };
         bool                                 hasUVs{ true };
+        bool                                 isEffect{ false };
         bool                                 isFoliage{ false };
         bool                                 twoSided{ false };
         bool                                 alphaTest{ false };

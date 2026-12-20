@@ -10,6 +10,12 @@ for about 15 minutes, including a brawl in Dragonsreach, without a freeze or an 
 test6 build was played for 11 minutes without a crash, but raised some pieces far too high; the build after it
 (`VR test6b loaded`) fixes that and is not tested in the game yet. Try it on a spare save first.
 
+## Changes in test7
+
+Torches and candles break with what holds them (not tested in the game yet). Log lines to look for: `light 0x... on broken`,
+`held N lights, N flames`, `cannot be cut into pieces`. Lanterns and braziers still cannot be broken by hitting them, but
+they go when their support does.
+
 ## Changes in test6
 
 Fixes by H☬SE for pieces that vanish or fall through the floor indoors:

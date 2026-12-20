@@ -219,6 +219,7 @@ namespace Fluggegecheimen
             else if (key == "bdropsupporteditems") parsed.dropSupportedItems = ParseBool(val, parsed.dropSupportedItems);
             else if (key == "bbreaksupportedstatics") parsed.breakSupportedStatics = ParseBool(val, parsed.breakSupportedStatics);
             else if (key == "bsignshangonpost") parsed.signsHangOnPost = ParseBool(val, parsed.signsHangOnPost);
+            else if (key == "blightsbreakwithsupport") parsed.lightsBreakWithSupport = ParseBool(val, parsed.lightsBreakWithSupport);
             else if (key == "fplantminheight") parsed.plantMinHeight = std::clamp(ParseFloat(val, parsed.plantMinHeight), 0.0f, 1000.0f);
             else if (key == "imaxbranchpieces") parsed.maxBranchPieces = ParseInt(val, parsed.maxBranchPieces);
             else if (key == "bonehitbreak") parsed.oneHitBreak = ParseBool(val, parsed.oneHitBreak);
@@ -231,6 +232,7 @@ namespace Fluggegecheimen
                 else if (key == "bdropsupporteditems") parsed.dropSupportedItems = ParseBool(val, parsed.dropSupportedItems);
                 else if (key == "bbreaksupportedstatics") parsed.breakSupportedStatics = ParseBool(val, parsed.breakSupportedStatics);
                 else if (key == "bsignshangonpost") parsed.signsHangOnPost = ParseBool(val, parsed.signsHangOnPost);
+                else if (key == "blightsbreakwithsupport") parsed.lightsBreakWithSupport = ParseBool(val, parsed.lightsBreakWithSupport);
                 else if (key == "fplantminheight") parsed.plantMinHeight = std::clamp(ParseFloat(val, parsed.plantMinHeight), 0.0f, 1000.0f);
                 else if (key == "imaxbranchpieces") parsed.maxBranchPieces = ParseInt(val, parsed.maxBranchPieces);
                 else if (key == "bonehitbreak") parsed.oneHitBreak = ParseBool(val, parsed.oneHitBreak);
@@ -388,6 +390,7 @@ namespace Fluggegecheimen
             else if (key == "bbranchbreak") parsed.branchBreak = ParseBool(val, parsed.branchBreak);
             else if (key == "imaxbranchpieces") parsed.maxBranchPieces = ParseInt(val, parsed.maxBranchPieces);
             else if (key == "bsignshangonpost") parsed.signsHangOnPost = ParseBool(val, parsed.signsHangOnPost);
+            else if (key == "blightsbreakwithsupport") parsed.lightsBreakWithSupport = ParseBool(val, parsed.lightsBreakWithSupport);
             else if (key == "bonehitbreak") parsed.oneHitBreak = ParseBool(val, parsed.oneHitBreak);
             else if (key == "fshardselfcollidedelay") parsed.shardSelfCollideDelay = ParseFloat(val, parsed.shardSelfCollideDelay);
             else if (key == "bdebrispassthroughplayer") parsed.debrisPassThroughPlayer = ParseBool(val, parsed.debrisPassThroughPlayer);
@@ -546,6 +549,7 @@ namespace Fluggegecheimen
             << "bDropSupportedItems=" << b(s.dropSupportedItems) << "\n"
             << "bBreakSupportedStatics=" << b(s.breakSupportedStatics) << "\n"
             << "bSignsHangOnPost=" << b(s.signsHangOnPost) << "\n"
+            << "bLightsBreakWithSupport=" << b(s.lightsBreakWithSupport) << "\n"
             << "fPlantMinHeight=" << s.plantMinHeight << "\n"
             << "iMaxBranchPieces=" << s.maxBranchPieces << "\n"
             << "fTreeBranchShare=" << s.treeBranchShare << "\n\n"

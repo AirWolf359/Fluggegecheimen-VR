@@ -138,6 +138,8 @@ namespace Fluggegecheimen::Engine
                                 using SFlag = RE::BSShaderProperty::EShaderPropertyFlag;
                                 src.twoSided = lighting->flags.all(SFlag::kTwoSided);
                                 src.isFoliage = lighting->flags.all(SFlag::kTreeAnim);
+                            } else {
+                                src.isEffect = true;
                             }
                         }
 
@@ -493,6 +495,11 @@ namespace Fluggegecheimen::Engine
         const RE::NiTransform invRoot = rootNode->world.Invert();
         std::vector<GpuSubMeshSource> sources;
         CollectSubMeshesVisitor(rootNode, invRoot, sources);
+        // Flames and glows are sheets with an effect shader: not something that breaks into pieces (unless there is
+        // nothing else)
+        if (std::any_of(sources.begin(), sources.end(), [](const auto& s) { return !s.isEffect; })) {
+            std::erase_if(sources, [](const auto& s) { return s.isEffect; });
+        }
         if (sources.empty()) {
             if (onAsyncComplete) {
                 onAsyncComplete(0, false, {});  // otherwise the caller waits for a result that never comes

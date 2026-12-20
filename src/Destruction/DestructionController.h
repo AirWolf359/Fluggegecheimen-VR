@@ -26,6 +26,7 @@ namespace Fluggegecheimen
         float                  impactForceScale{ 1.0f };
         std::uint64_t          seed{ 0 };
         bool                   flakeOnly{ false };       // knock flakes off a rock, leave the rock in place
+        bool                   mustGo{ false };          // its support broke: if it cannot be cut into pieces, it vanishes
         bool                   rockFullShatter{ false }; // final break of a flaked rock: plain shatter, no core
     };
 
@@ -72,7 +73,8 @@ namespace Fluggegecheimen
         // User-triggered maintenance & diagnostics from Settings UI
         void                 RestoreAllBrokenObjects();
         void                 ClearAllActiveShards();
-        ClassificationResult ClassifyReference(RE::TESObjectREFR* ref, ObjectDescriptor* outDesc = nullptr, bool decorationOnBroken = false) const;
+        ClassificationResult ClassifyReference(RE::TESObjectREFR* ref, ObjectDescriptor* outDesc = nullptr, bool decorationOnBroken = false,
+                                               bool lightOnBroken = false) const;
         CrosshairTargetInfo  InspectCrosshairTarget() const;
         CrosshairTargetInfo  InspectRef(RE::TESObjectREFR* ref) const;
         // Inspector highlight: markers over breakable objects in range (refreshed on the main thread)
@@ -91,6 +93,13 @@ namespace Fluggegecheimen
         RE::TESObjectREFR* FindSignPost(RE::TESObjectREFR* sign, const RE::TESObjectREFR* ignore = nullptr) const;
         // The signs hanging on this post
         std::vector<RE::TESObjectREFR*> CollectHangingSigns(RE::TESObjectREFR* post) const;
+        // Torches and candles that only this object holds up
+        std::vector<RE::TESObjectREFR*> CollectHeldLights(RE::TESObjectREFR* support) const;
+        // Fire, smoke and glow that are placed on this object as objects of their own
+        std::vector<RE::TESObjectREFR*> CollectFlames(RE::TESObjectREFR* ref) const;
+        // Takes an object away without pieces; it comes back like a broken one
+        void                       RemoveQuietly(RE::TESObjectREFR* ref);
+        void                       RemoveUnbreakable(RE::FormID refFormID);
         void                       RefreshHighlightMarks();
         std::atomic<bool>          highlightEnabled_{ false };
         std::atomic<RE::FormID>    selectedRef_{ 0 };
