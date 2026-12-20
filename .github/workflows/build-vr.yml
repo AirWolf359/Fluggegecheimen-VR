@@ -21,6 +21,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # 0.8.0-pr5.11 for build 11 of pull request 5, 0.8.0-dev.12 for a manual build, plain 0.8.0 for main
+      - name: Name this build
+        id: version
+        shell: pwsh
+        run: |
+          if ((Get-Content CMakeLists.txt -Raw) -notmatch '(?m)^\s+VERSION (\d+\.\d+\.\d+)') { throw "No version in CMakeLists.txt" }
+          $version = $Matches[1]
+          $label = if ($env:PR) { "pr$env:PR.$env:GITHUB_RUN_NUMBER" } elseif ($env:GITHUB_REF -eq 'refs/heads/main') { "" } else { "dev.$env:GITHUB_RUN_NUMBER" }
+          "label=$label" >> $env:GITHUB_OUTPUT
+          "commit=$($env:COMMIT.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+          "full=$(if ($label) { "$version-$label" } else { $version })" >> $env:GITHUB_OUTPUT
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
       - name: Get CommonLibSSE-NG v4.39.3
         shell: pwsh
         run: |
@@ -55,6 +70,8 @@ jobs:
             "-DCMAKE_TOOLCHAIN_FILE=$env:RUNNER_TEMP\vcpkg\scripts\buildsystems\vcpkg.cmake" `
             -DVCPKG_TARGET_TRIPLET=x64-windows-static `
             -DFLUGGEGECHEIMEN_VR=ON `
+            "-DFLUGGEGECHEIMEN_BUILD_LABEL=${{ steps.version.outputs.label }}" `
+            "-DFLUGGEGECHEIMEN_COMMIT=${{ steps.version.outputs.commit }}" `
             "-DCOMMONLIB_SSE_FOLDER=$env:RUNNER_TEMP\clib"
           if ($LASTEXITCODE) { exit 1 }
 
@@ -76,13 +93,15 @@ jobs:
           Copy-Item build-vr\Release\Fluggegecheimen.dll $p -ErrorAction Stop
           Copy-Item Data\VR\Fluggegecheimen.ini $p -ErrorAction Stop
           Copy-Item Data\SKSE\Plugins\Fluggegecheimen_overrides.json $p -ErrorAction Stop
-          Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.txt, docs\VR_PORT.md package\Fluggegecheimen -ErrorAction Stop
+          Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.txt, docs\VR_PORT.md, docs\CHANGELOG.md package\Fluggegecheimen -ErrorAction Stop
+          git archive --format=zip -o package\Fluggegecheimen\source.zip HEAD
+          if ($LASTEXITCODE) { exit 1 }
           "Source: https://github.com/$env:GITHUB_REPOSITORY/tree/$env:COMMIT" | Set-Content package\Fluggegecheimen\SOURCE.txt
         env:
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Fluggegecheimen-VR-${{ github.event.pull_request.number && format('pr{0}', github.event.pull_request.number) || 'main' }}-build${{ github.run_number }}
+          name: Fluggegecheimen-VR-${{ steps.version.outputs.full }}
           path: package
           if-no-files-found: error
