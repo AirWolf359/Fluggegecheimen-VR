@@ -18,6 +18,8 @@ namespace Fluggegecheimen
             limit_ = limit;
             started_ = 0;
             broken_ = 0;
+            cheapStarted_ = 0;
+            cheapBroken_ = 0;
         }
 
         void Push(Job job) { jobs_.push_back(std::move(job)); }
@@ -37,13 +39,27 @@ namespace Fluggegecheimen
         }
 
         // Asked right before an object is broken. Meshes read back from the GPU can arrive several at a time.
-        [[nodiscard]] bool TryBreak()
+        // cheap: nothing is cut (an object that only falls), so a few of them do not count.
+        [[nodiscard]] bool TryBreak(bool cheap = false)
         {
+            if (cheap && cheapBroken_ < kCheapPerFrame) {
+                ++cheapBroken_;
+                return true;
+            }
             if (IsFull(broken_)) {
                 return false;
             }
             ++broken_;
             return true;
+        }
+
+        // The job just taken is a cheap one: give its place back
+        void StartedCheap()
+        {
+            if (started_ > 0 && cheapStarted_ < kCheapPerFrame) {
+                ++cheapStarted_;
+                --started_;
+            }
         }
 
         void                      Clear() { jobs_.clear(); }
@@ -52,9 +68,13 @@ namespace Fluggegecheimen
     private:
         [[nodiscard]] bool IsFull(int count) const { return limit_ > 0 && count >= limit_; }
 
+        static constexpr int kCheapPerFrame = 4;
+
         std::deque<Job> jobs_;
         int             limit_{ 0 };
         int             started_{ 0 };
         int             broken_{ 0 };
+        int             cheapStarted_{ 0 };
+        int             cheapBroken_{ 0 };
     };
 }

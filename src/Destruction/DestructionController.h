@@ -26,6 +26,7 @@ namespace Fluggegecheimen
         float                  impactForceScale{ 1.0f };
         std::uint64_t          seed{ 0 };
         bool                   flakeOnly{ false };       // knock flakes off a rock, leave the rock in place
+        bool                   fallWhole{ false };       // its support broke: it falls in one piece
         bool                   mustGo{ false };          // its support broke: if it cannot be cut into pieces, it vanishes
         bool                   rockFullShatter{ false }; // final break of a flaked rock: plain shatter, no core
     };
@@ -123,7 +124,9 @@ namespace Fluggegecheimen
             float                  impactScale,
             bool                   flakeOnly = false,
             bool                   rockFullShatter = false,
-            bool                   breakNext = false);  // ahead of everything already waiting
+            bool                   breakNext = false, bool fallWhole = false);
+        // What stood on or hung from a broken object: falls whole, breaks or (protected) stays. Returns 'f', 'b' or 's'.
+        char                       LoseSupport(RE::TESObjectREFR* ref, RE::FormID supportID, bool isLight, bool isDecoration, bool fallsWhole);  // ahead of everything already waiting
 
         // Reads the object's mesh and breaks it, now or when the mesh arrives
         void StartFracture(PendingRefDestruction job);

@@ -61,6 +61,7 @@ namespace Fluggegecheimen
         bool          isImportantUnique{ false };
         bool          hasMesh3D{ true };
         bool          isLightOnBroken{ false };  // a torch or candle whose support just broke: it cannot stay in the air
+        bool          isFalling{ false };  // lost its support and falls in one piece: only the protections count
         bool          isDecorationOnBroken{ false };  // lies wholly on an object that just broke (see IsDecorationBox)
     };
 
@@ -121,6 +122,9 @@ namespace Fluggegecheimen
 
         // Does this box lie on or in the other one, without reaching out of it? Walls and floors do reach out.
         [[nodiscard]] static bool IsDecorationBox(const Geom::Vec3& lo, const Geom::Vec3& hi, const Geom::Vec3& supportLo, const Geom::Vec3& supportHi);
+
+        // Does an object that lost its support fall in one piece? Cloth and big things break instead. size = its world box.
+        [[nodiscard]] static bool FallsWhole(std::string_view editorId, std::string_view modelPath, const Geom::Vec3& size);
 
         // A projectile, explosion, hazard or effect: the game owns these and deletes them itself
         [[nodiscard]] static bool IsTransientEffect(std::uint8_t formType);

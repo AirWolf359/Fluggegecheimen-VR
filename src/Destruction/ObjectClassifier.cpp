@@ -181,6 +181,14 @@ namespace Fluggegecheimen
                lo.z >= supportLo.z + 2.0f && hi.z <= supportHi.z + kAbove;
     }
 
+    bool ObjectClassifier::FallsWhole(std::string_view editorId, std::string_view modelPath, const Geom::Vec3& size)
+    {
+        constexpr float   kMaxLength = 110.0f;
+        const std::string names = ToLower(editorId) + " " + ToLower(modelPath);
+        return std::max({ size.x, size.y, size.z }) <= kMaxLength &&
+               !ContainsAny(names, { "cloth", "runner", "rug0", "rugd", "banner", "tapestry", "curtain", "cobweb", "spiderweb" });
+    }
+
     ClassificationResult ObjectClassifier::Classify(
         const ObjectDescriptor& desc,
         const Settings&         settings,
@@ -246,7 +254,7 @@ namespace Fluggegecheimen
 
         // Quest, scripted, unique and blacklisted ones were sorted out above. Categories, size and "never breaks" rules
         // are about hitting it; this one would otherwise hang in the air.
-        if (desc.isLightOnBroken) {
+        if (desc.isLightOnBroken || desc.isFalling) {
             return { true, Geom::DestructibleKind::GenericProp, 1.0f, "OK" };
         }
 

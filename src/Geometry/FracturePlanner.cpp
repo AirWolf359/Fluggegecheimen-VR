@@ -907,6 +907,15 @@ namespace Fluggegecheimen::Geom
         return out;
     }
 
+    PlannedShard FracturePlanner::PlanWhole(const RawMesh& sourceMesh, const FractureParams& params)
+    {
+        FastRng      rng(params.seed ^ 0xFA11ull);
+        PlannedShard whole = FinalizeShard(RawMesh(sourceMesh), ShardRole::Whole, params, {}, rng);
+        whole.linearVelocityLocal = {};
+        whole.angularVelocityLocal = { rng.NextRange(-0.6f, 0.6f), rng.NextRange(-0.6f, 0.6f), rng.NextRange(-0.4f, 0.4f) };
+        return whole;
+    }
+
     PlannedShard FracturePlanner::FinalizeShard(
         RawMesh               mesh,
         ShardRole             role,
@@ -917,7 +926,7 @@ namespace Fluggegecheimen::Geom
         PlannedShard shard{};
         shard.role = role;
         shard.localOffset = PlaneSlicer::RebaseToCentroid(mesh);
-        if (role == ShardRole::Debris || role == ShardRole::Log) {
+        if (role == ShardRole::Debris || role == ShardRole::Log || role == ShardRole::Whole) {
             shard.localOffset += AlignToPrincipalAxes(mesh, shard.localRotation);
         }
         mesh.RecomputeBounds();

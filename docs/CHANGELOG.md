@@ -1,6 +1,23 @@
 # Changelog
 
-## Next build
+Versions of this port are counted on their own, as major.minor.patch: the middle number goes up for new features, the last
+one for fixes, and 1.0.0 will be the first public release. All of them are based on Fluggegecheimen 1.3.0. The earlier test
+builds keep their names below and would have been:
+
+| Test build | Version |
+|---|---|
+| test6b | 0.6.1 |
+| test7 | 0.7.0 |
+| test7b | 0.7.1 |
+
+## 0.8.0 (2026-12-20)
+- Small objects on broken furniture fall down whole instead of breaking: books, pots, plates, candlesticks, ink wells
+  (`bSupportedObjectsFall`). They can still be smashed on the floor. They stay for 10 minutes or until a save is loaded
+  (`iMaxFallenObjects`, `fFallenObjectLifetimeSec`). Cloth, signs and big objects break as before.
+- Objects without a size in their record are noticed, like the book piles of some modlists: their collision is measured.
+- Urns, jars and other containers on broken furniture are noticed. Empty ones fall; the others break and spill their contents.
+- Breaking an urn or pot that is a container spills its contents instead of deleting them.
+- What also stands on something else stays when one of the two breaks.
 - Freeze detector: if the game stops for 10 seconds, the log says whether it stopped inside this mod, at which step, and
   which modules are on the main thread's stack (`FreezeWatch` lines).
 

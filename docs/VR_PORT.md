@@ -8,12 +8,24 @@ about 9 minutes; test3 was tried indoors and its pieces are visible in Dragonsre
 people and mostly did what it should, but the game froze once in a large fight; the cause is not known. test5 ran
 for about 15 minutes, including a brawl in Dragonsreach, without a freeze or an error. The first
 test6 build was played for 11 minutes without a crash, but raised some pieces far too high; the build after it
-(`VR test6b loaded`) fixes that and ran for 14 minutes with 209 broken objects and no crash. test7 (`VR test7b loaded`)
-is not tested in the game yet. Try it on a spare save first.
+(`VR test6b loaded`) fixes that and ran for 14 minutes with 209 broken objects and no crash. test7b ran
+for 9 minutes in the Dragonsreach brawl, then the game froze; nothing points at this mod, but it is not ruled out. 0.8.0 is
+not tested in the game yet. Try it on a spare save first.
+
+## Changes in 0.8.0
+
+- Small objects on broken furniture fall down whole (`bSupportedObjectsFall`). They are copies with a simple box as their
+  collision, so a pile of books falls as one block and an urn hardly rolls. They are gone after loading a save.
+- Book piles and other objects without a size in their record, and urns and jars, no longer stay in the air.
+- Quest, scripted and blacklisted objects stay where they are.
+- If the game freezes, wait at least 40 seconds before closing it: the log then says where it stopped (`FreezeWatch`).
+
+Log lines to look for: `on broken 0x... falls`, `stays although what it stood on broke`, `it also stands on`, `fall whole`,
+`dropped ref`. The first line of the log names the exact build.
 
 ## Changes in test7
 
-Made by H☬SE: torches and candles break with what holds them, and their flames go out. Log lines to look for: `light 0x... on broken`,
+Made by H☬SE: torches and candles break with what holds them, and their flames go out. Log lines to look for: `0x... on broken 0x...`,
 `held N lights, N flames`, `cannot be cut into pieces`. Lanterns and braziers still cannot be broken by hitting them, but
 they go when their support does.
 

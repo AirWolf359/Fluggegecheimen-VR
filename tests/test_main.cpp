@@ -771,6 +771,69 @@ namespace
         Check(FracturePlanner::PlanFracture(sheet, fp).size() > 1, "A flat cloth is cut into pieces");
     }
 
+    void TestSupportedObjectsFallWhole()
+    {
+        using namespace Fluggegecheimen;
+        using OC = ObjectClassifier;
+        Check(OC::FallsWhole("", "Hylios\\clutter\\Books\\BookPileLarge01.nif", { 30, 45, 20 }), "A pile of books");
+        Check(OC::FallsWhole("", "Clutter\\Common\\InkWell01.nif", { 4, 4, 5 }), "An ink well");
+        Check(!OC::FallsWhole("", "Architecture\\Whiterun\\NobleTableLong03ClothWR01.nif", { 100, 60, 10 }), "A table runner breaks");
+        Check(!OC::FallsWhole("", "Furniture\\Noble\\NobleShelf02.nif", { 82, 28, 201 }), "A shelf breaks");
+
+        Settings         settings{};
+        OverrideDatabase none{};
+        ObjectDescriptor d{};
+        d.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        d.modelPath = "Clutter\\Common\\InkWell01.nif";
+        d.diagonalExtent = 6.0f;
+        Check(!OC::Classify(d, settings, none).destructible, "Too small to be broken");
+        d.isFalling = true;
+        Check(OC::Classify(d, settings, none).destructible, "But it falls");
+        d.isQuestObject = true;
+        Check(!OC::Classify(d, settings, none).destructible, "Quest objects stay");
+
+        // A flat box, well away from its own origin
+        RawMesh box;
+        SubMesh sm;
+        for (int i = 0; i < 8; ++i) {
+            RawVertex v{};
+            v.pos = { (i & 1) ? 120.0f : 100.0f, (i & 2) ? 30.0f : 0.0f, (i & 4) ? 6.0f : 0.0f };
+            sm.vertices.push_back(v);
+        }
+        sm.indices = { 0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5 };
+        box.submeshes.push_back(sm);
+        box.RecomputeBounds();
+        FractureParams params{};
+        const auto     whole = FracturePlanner::PlanWhole(box, params);
+        Check(whole.role == ShardRole::Whole && whole.mesh.TotalTriangles() == 12, "It stays in one piece");
+        Check(whole.linearVelocityLocal.LengthSq() == 0.0f, "It only falls");
+        Check((whole.localOffset - Vec3{ 110.0f, 15.0f, 3.0f }).Length() < 0.5f, "It starts where it stood");
+        const auto h = whole.boxHalfExtents;
+        Check(std::abs(h.x * h.y * h.z - 10.0f * 15.0f * 3.0f) < 100.0f, "Its collision has its size");
+
+        // Falling objects do not use up the breaks of a frame, up to a limit
+        BreakQueue<int> q;
+        for (int i = 0; i < 20; ++i) {
+            q.Push(i);
+        }
+        q.BeginFrame(2);
+        int started = 0;
+        while (q.TakeNext()) {
+            q.StartedCheap();
+            Check(q.TryBreak(true), "A falling object that may start may also fall");
+            ++started;
+        }
+        Check(started == 6, "Four falling ones for free, then two more");
+
+        auto& cfg = Config::GetSingleton();
+        cfg.ResetToDefaults();
+        Check(cfg.GetSettings().supportedObjectsFall && cfg.GetSettings().maxFallenObjects == 64, "On by default");
+        cfg.LoadFromIniString("[Categories]\nbSupportedObjectsFall=false\niMaxFallenObjects=2\nfFallenObjectLifetimeSec=30\n");
+        Check(!cfg.GetSettings().supportedObjectsFall && cfg.GetSettings().maxFallenObjects == 8 && cfg.GetSettings().fallenObjectLifetimeSec == 30.0f,
+              "The settings are read and kept in range");
+        cfg.ResetToDefaults();
+    }
+
     void TestLightsAndTheirSupports()
     {
         using namespace Fluggegecheimen;
@@ -840,9 +903,10 @@ int main()
     TestFloorGuard();
     TestDecorationsBreakWithTheirFurniture();
     TestLightsAndTheirSupports();
+    TestSupportedObjectsFallWhole();
 
     if (g_failures == 0) {
-        std::cout << "[FluggegecheimenTests] All 16 unit test suites PASSED.\n";
+        std::cout << "[FluggegecheimenTests] All 17 unit test suites PASSED.\n";
         return 0;
     }
     std::cerr << "[FluggegecheimenTests] FAILED suites: " << g_failures << "\n";
