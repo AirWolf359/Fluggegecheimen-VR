@@ -119,6 +119,7 @@ if(FLUGGEGECHEIMEN_BUILD_PLUGIN)
 
     set(PLUGIN_SOURCES
         src/Plugin.cpp
+        src/Debug/FreezeWatch.cpp
         src/Destruction/PersistenceStore.cpp
         src/Destruction/HitDetector.cpp
         src/Destruction/DestructionController.cpp
@@ -173,6 +174,7 @@ if(FLUGGEGECHEIMEN_BUILD_PLUGIN)
     )
 
     target_precompile_headers(${PROJECT_NAME} PRIVATE include/PCH.h)
+    set_source_files_properties(src/Debug/FreezeWatch.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
     if(MSVC)
         target_compile_options(${PROJECT_NAME} PRIVATE

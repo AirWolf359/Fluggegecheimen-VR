@@ -1,4 +1,5 @@
 #include "UI/SettingsOverlay.h"
+#include "Debug/FreezeWatch.h"
 
 #include "Config/Config.h"
 #include "Destruction/DestructionController.h"
@@ -172,6 +173,7 @@ namespace Fluggegecheimen::UI
 
     void SettingsOverlay::OnRendererEnd()
     {
+        const Debug::FreezeWatch::Scope watch(Debug::FreezeWatch::Place::Render, "render hook");
         auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
         if (renderer) {
             auto& rd = renderer->GetRuntimeData();

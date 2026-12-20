@@ -1,5 +1,9 @@
 # Changelog
 
+## Next build
+- Freeze detector: if the game stops for 10 seconds, the log says whether it stopped inside this mod, at which step, and
+  which modules are on the main thread's stack (`FreezeWatch` lines).
+
 ## 1.3.0 VR test7 (modified version, 2026-12-20)
 Made by H☬SE:
 - Torches on a post and candles on a table or shelf no longer float when it breaks: they break with it

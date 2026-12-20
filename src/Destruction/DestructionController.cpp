@@ -1,6 +1,7 @@
 #include <limits>
 #include <unordered_set>
 #include "Destruction/DestructionController.h"
+#include "Debug/FreezeWatch.h"
 #include "Destruction/BreakHighlighter.h"
 #include "Geometry/FloorGuard.h"
 
@@ -1944,6 +1945,7 @@ namespace Fluggegecheimen
 
     void DestructionController::TickMainUpdate(float deltaSeconds)
     {
+        const Debug::FreezeWatch::Scope watch(Debug::FreezeWatch::Place::Main, "update");
         if (highlightEnabled_.load()) {
             highlightTimer_ += deltaSeconds;
             if (highlightTimer_ >= 0.25f) {
@@ -1955,16 +1957,25 @@ namespace Fluggegecheimen
             highlightApplied_ = false;
         }
         breakQueue_.BeginFrame(Config::GetSingleton().GetSettings().maxBreaksPerFrame);
-        Engine::MeshExtractor::GetSingleton().ProcessCompletedOnMainThread();
+        {
+            const Debug::FreezeWatch::Scope step(Debug::FreezeWatch::Place::Main, "mesh results");
+            Engine::MeshExtractor::GetSingleton().ProcessCompletedOnMainThread();
+        }
         Engine::GroundDents::GetSingleton().Tick();
         HitDetector::GetSingleton().PollMainUpdate(deltaSeconds);
-        StartQueuedFractures();
+        {
+            const Debug::FreezeWatch::Scope step(Debug::FreezeWatch::Place::Main, "breaking objects");
+            StartQueuedFractures();
+        }
 
         float currentGameDay = 0.0f;
         if (const auto* cal = RE::Calendar::GetSingleton()) {
             currentGameDay = cal->GetDaysPassed();
         }
-        Physics::ShardManager::GetSingleton().TickMainThread(currentGameDay);
+        {
+            const Debug::FreezeWatch::Scope step(Debug::FreezeWatch::Place::Main, "pieces");
+            Physics::ShardManager::GetSingleton().TickMainThread(currentGameDay);
+        }
 
         // Animate hit wobbles
         {

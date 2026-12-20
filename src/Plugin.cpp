@@ -1,4 +1,5 @@
 #include "Plugin.h"
+#include "Debug/FreezeWatch.h"
 
 #include "Config/Config.h"
 #include "Destruction/DestructionController.h"
@@ -22,6 +23,7 @@ namespace Fluggegecheimen
         {
             static void thunk()
             {
+                Debug::FreezeWatch::Beat();
                 orig();
 
                 static auto lastTick = std::chrono::steady_clock::now();
