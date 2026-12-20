@@ -24,6 +24,7 @@ namespace Fluggegecheimen
     namespace
     {
         bool IsDecorationOn(RE::TESObjectREFR* decoration, RE::TESObjectREFR* support);
+        LightRole GetLightRole(RE::TESObjectREFR* r);
 
         Geom::Vec3 ToGeom(const RE::NiPoint3& p) noexcept
         {
@@ -574,6 +575,7 @@ namespace Fluggegecheimen
             asyncPendingJobs_[asyncJobSeq_++] = job;
         }
         if (breakNext) {
+            job.mustGo = true;
             breakQueue_.PushFront(std::move(job));
         } else {
             breakQueue_.Push(std::move(job));
@@ -638,6 +640,9 @@ namespace Fluggegecheimen
                     const auto* failedModel = failedBase ? failedBase->As<RE::TESModel>() : nullptr;
                     spdlog::warn("DestructionController: mesh readback failed for ref=0x{:08X} model='{}'.", job.refFormID,
                                  failedModel && failedModel->GetModel() ? failedModel->GetModel() : "");
+                    if (job.mustGo) {
+                        RemoveUnbreakable(job.refFormID);
+                    }
                 }
             });
 
@@ -694,12 +699,14 @@ namespace Fluggegecheimen
         const int targetShards = static_cast<int>(rng.NextRange(
             static_cast<float>(settings.minShards),
             static_cast<float>(settings.maxShards) + 0.99f));
+        const bool isLightFixture = GetLightRole(ref) == LightRole::Fixture;
 
         Geom::FractureParams fparams{};
         fparams.kind = job.kind;
         fparams.hitPointLocal = job.hitPointLocal * refScale;
         fparams.hitDirLocal = job.hitDirLocal;
-        fparams.shardCount = targetShards;
+        // Small, and a table can hold many: they must not push its own pieces out of the limit
+        fparams.shardCount = isLightFixture && job.mustGo ? std::min(targetShards, 4) : targetShards;
         fparams.maxShardsPerBreak = settings.maxShardsPerBreak;
         fparams.subBreakShards = settings.subBreakShards;
         fparams.cutJitter = settings.cutJitter;
@@ -813,6 +820,9 @@ namespace Fluggegecheimen
         if (planned.empty()) {
             spdlog::warn("DestructionController: no pieces could be cut from ref=0x{:08X} (kind={}, tris={}).",
                          job.refFormID, static_cast<int>(job.kind), scaledMesh.TotalTriangles());
+            if (job.mustGo) {
+                RemoveUnbreakable(job.refFormID);
+            }
             return;
         }
 
@@ -838,6 +848,20 @@ namespace Fluggegecheimen
         if (settings.signsHangOnPost) {
             hangingSigns = CollectHangingSigns(ref);
             std::erase_if(staticsOnTop, [&](auto* st) { return std::find(hangingSigns.begin(), hangingSigns.end(), st) != hangingSigns.end(); });
+        }
+
+        std::vector<RE::TESObjectREFR*> heldLights, flames;
+        if (settings.lightsBreakWithSupport) {
+            if (ObjectClassifier::CanSupportObjects(job.kind, modelPath ? modelPath : "")) {
+                heldLights = CollectHeldLights(ref);
+                flames = CollectFlames(ref);
+            }
+            const auto handled = [&](auto* r) {
+                return std::find(heldLights.begin(), heldLights.end(), r) != heldLights.end() ||
+                       std::find(flames.begin(), flames.end(), r) != flames.end();
+            };
+            std::erase_if(staticsOnTop, handled);
+            std::erase_if(hangingSigns, handled);
         }
 
         std::unordered_set<RE::FormID> decorations;  // asked now: the bounds need the 3D
@@ -883,6 +907,32 @@ namespace Fluggegecheimen
                 const auto& sp = sign->GetPosition();
                 BeginFractureRef(sign, cls.kind, Geom::Vec3{ sp.x, sp.y, sp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false, true);
             }
+        }
+        for (auto* light : heldLights) {
+            const auto* ligh = light->GetBaseObject()->As<RE::TESObjectLIGH>();
+            bool        hasBody = false;
+            RE::BSVisit::TraverseScenegraphCollision(light->Get3D(), [&](RE::bhkNiCollisionObject*) {
+                hasBody = true;
+                return RE::BSVisit::BSVisitControl::kStop;
+            });
+            if (ligh && ligh->CanBeCarried() && hasBody) {
+                light->SetMotionType(RE::hkpMotion::MotionType::kDynamic, true);  // a torch to pick up: it drops
+                continue;
+            }
+            const auto  cls = ClassifyReference(light, nullptr, true, true);
+            const auto* lightModel = light->GetBaseObject()->As<RE::TESModel>();
+            spdlog::info("DestructionController: light 0x{:08X} on broken 0x{:08X} {} model='{}'.", light->GetFormID(), job.refFormID,
+                         cls.destructible ? "breaks with it" : cls.reason, lightModel && lightModel->GetModel() ? lightModel->GetModel() : "");
+            if (cls.destructible) {
+                const auto& lp = light->GetPosition();
+                BeginFractureRef(light, cls.kind, Geom::Vec3{ lp.x, lp.y, lp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false, true);
+            }
+        }
+        for (auto* flame : flames) {
+            RemoveQuietly(flame);
+        }
+        if (!heldLights.empty() || !flames.empty()) {
+            spdlog::info("DestructionController: ref=0x{:08X} held {} lights, {} flames.", job.refFormID, heldLights.size(), flames.size());
         }
         if (!looseOnTop.empty() || !staticsOnTop.empty()) {
             spdlog::info("DestructionController: ref=0x{:08X} supported {} loose items, {} statics.", job.refFormID, looseOnTop.size(), staticsOnTop.size());
@@ -1349,10 +1399,12 @@ namespace Fluggegecheimen
     ClassificationResult DestructionController::ClassifyReference(
         RE::TESObjectREFR* ref,
         ObjectDescriptor*  outDesc,
-        bool               decorationOnBroken) const
+        bool               decorationOnBroken,
+        bool               lightOnBroken) const
     {
         ObjectDescriptor desc = BuildDescriptor(ref);
         desc.isDecorationOnBroken = decorationOnBroken;
+        desc.isLightOnBroken = lightOnBroken;
         if (outDesc) {
             *outDesc = desc;
         }
@@ -1611,6 +1663,216 @@ namespace Fluggegecheimen
             return {};
         }
         return CollectTouching(post, SignRole::Board, nullptr);
+    }
+
+    namespace
+    {
+        LightRole GetLightRole(RE::TESObjectREFR* r)
+        {
+            auto* base = r ? r->GetBaseObject() : nullptr;
+            if (!base) {
+                return LightRole::None;
+            }
+            const char* edid = base->GetFormEditorID();
+            const auto* model = base->As<RE::TESModel>();
+            const char* path = model ? model->GetModel() : nullptr;
+            return ObjectClassifier::ClassifyLight(static_cast<std::uint8_t>(base->GetFormType()), edid ? edid : "", path ? path : "");
+        }
+
+        // Lights do not always have bounds in their record: the mesh's own sphere does then
+        bool LightWorldBox(RE::TESObjectREFR* r, Geom::Vec3& lo, Geom::Vec3& hi)
+        {
+            RE::NiPoint3 l, h;
+            if (RefWorldBox(r, l, h)) {
+                lo = ToGeom(l);
+                hi = ToGeom(h);
+                return true;
+            }
+            const auto* obj3D = r->Get3D();
+            if (!obj3D || obj3D->worldBound.radius <= 0.1f) {
+                return false;
+            }
+            const float      radius = std::min(obj3D->worldBound.radius, 60.0f);
+            const Geom::Vec3 center = ToGeom(obj3D->worldBound.center);
+            lo = center - Geom::Vec3{ radius, radius, radius };
+            hi = center + Geom::Vec3{ radius, radius, radius };
+            lo.z = std::clamp(r->GetPosition().z, lo.z, center.z);  // candles have their origin at the foot
+            return true;
+        }
+
+        // World boxes are too wide for what stands at an angle: a torch on the wall can be inside a shelf's box
+        bool IsOverFootprint(RE::TESObjectREFR* support, const Geom::Vec3& worldPoint)
+        {
+            auto*       base = support->GetBaseObject();
+            const auto* bo = base ? base->As<RE::TESBoundObject>() : nullptr;
+            const auto* obj3D = support->Get3D();
+            if (!bo || !obj3D) {
+                return false;
+            }
+            const float scale = std::max(support->GetScale(), 0.01f);
+            const auto  local = obj3D->world.rotate.Transpose() * (ToNi(worldPoint) - obj3D->world.translate) / scale;
+            const auto& lo = bo->boundData.boundMin;
+            const auto& hi = bo->boundData.boundMax;
+            return ObjectClassifier::IsInFootprint(ToGeom(local), { static_cast<float>(lo.x), static_cast<float>(lo.y), static_cast<float>(lo.z) },
+                                                   { static_cast<float>(hi.x), static_cast<float>(hi.y), static_cast<float>(hi.z) }, 4.0f / scale);
+        }
+
+        // Is there a wall, a floor or another piece of furniture that holds this light as well?
+        bool HasOtherSupport(RE::TESObjectREFR* light, const Geom::Vec3& lo, const Geom::Vec3& hi, Attachment how, RE::FormID brokenID)
+        {
+            auto* cell = light->GetParentCell();
+            auto* world = cell ? cell->GetbhkWorld() : nullptr;
+            if (!world) {
+                return false;
+            }
+            const auto Reaches = [&](const Geom::Vec3& from, const Geom::Vec3& to) {
+                const Geom::Vec3 dir = (to - from).Normalized();
+                Geom::Vec3       start = from;
+                for (int i = 0; i < 8; ++i) {
+                    Physics::SolidHit hit{};
+                    if ((to - start).Dot(dir) <= 0.0f ||
+                        !Physics::HavokBridge::CastSolid(world, start, to, static_cast<std::uint32_t>(RE::COL_LAYER::kClutter), brokenID, hit)) {
+                        return false;
+                    }
+                    auto* hitRef = hit.refFormID ? RE::TESForm::LookupByID<RE::TESObjectREFR>(hit.refFormID) : nullptr;
+                    auto* hitBase = hitRef ? hitRef->GetBaseObject() : nullptr;
+                    if (hitRef != light && GetLightRole(hitRef) == LightRole::None && !(hitBase && IsLooseItem(hitBase))) {
+                        return true;
+                    }
+                    start = hit.point + dir * 1.0f;  // itself, the candle next to it, or a plate under it
+                }
+                return false;
+            };
+            const Geom::Vec3 c = (lo + hi) * 0.5f;
+            if (Reaches(c, { c.x, c.y, lo.z - 8.0f })) {
+                return true;
+            }
+            if (how != Attachment::Mounted) {
+                return false;
+            }
+            constexpr float kReach = 10.0f;
+            return Reaches(c, { hi.x + kReach, c.y, c.z }) || Reaches(c, { lo.x - kReach, c.y, c.z }) ||
+                   Reaches(c, { c.x, hi.y + kReach, c.z }) || Reaches(c, { c.x, lo.y - kReach, c.z }) ||
+                   Reaches(c, { c.x, c.y, hi.z + kReach });
+        }
+
+        template <class F>
+        void ForEachLightNear(RE::TESObjectREFR* ref, const Geom::Vec3& lo, const Geom::Vec3& hi, LightRole role, F&& visit)
+        {
+            auto* tes = RE::TES::GetSingleton();
+            if (!tes) {
+                return;
+            }
+            const float radius = (hi - lo).Length() + 150.0f;
+            tes->ForEachReferenceInRange(ref, radius, [&](RE::TESObjectREFR* r) {
+                if (r && r != ref && !r->IsDisabled() && !r->IsMarkedForDeletion() && GetLightRole(r) == role) {
+                    visit(r);
+                }
+                return RE::BSContainer::ForEachResult::kContinue;
+            });
+        }
+    }
+
+    std::vector<RE::TESObjectREFR*> DestructionController::CollectHeldLights(RE::TESObjectREFR* support) const
+    {
+        std::vector<RE::TESObjectREFR*> nearby, out;
+        Geom::Vec3                      lo, hi;
+        if (!LightWorldBox(support, lo, hi)) {
+            return out;
+        }
+        ForEachLightNear(support, lo, hi, LightRole::Fixture, [&](RE::TESObjectREFR* r) { nearby.push_back(r); });
+        for (auto* r : nearby) {
+            Geom::Vec3 l, h;
+            if (!r->Get3D() || !LightWorldBox(r, l, h)) {
+                continue;
+            }
+            auto how = ObjectClassifier::ClassifyAttachment(l, h, lo, hi);
+            if (how == Attachment::Rests && !IsOverFootprint(support, (l + h) * 0.5f)) {
+                how = Attachment::Mounted;  // only beside it: a wall may hold it
+            }
+            if (how != Attachment::None && !HasOtherSupport(r, l, h, how, support->GetFormID())) {
+                out.push_back(r);
+            }
+        }
+        return out;
+    }
+
+    std::vector<RE::TESObjectREFR*> DestructionController::CollectFlames(RE::TESObjectREFR* ref) const
+    {
+        std::vector<RE::TESObjectREFR*> nearby, fixtures, out;
+        Geom::Vec3                      lo, hi;
+        if (!LightWorldBox(ref, lo, hi)) {
+            return out;
+        }
+        const bool isFixture = GetLightRole(ref) == LightRole::Fixture;
+        ForEachLightNear(ref, lo, hi, LightRole::Flame, [&](RE::TESObjectREFR* r) { nearby.push_back(r); });
+        if (nearby.empty()) {
+            return out;
+        }
+        ForEachLightNear(ref, lo, hi, LightRole::Fixture, [&](RE::TESObjectREFR* r) { fixtures.push_back(r); });
+        const Geom::Vec3 center = (lo + hi) * 0.5f;
+        for (auto* flame : nearby) {
+            const Geom::Vec3 p = ToGeom(flame->GetPosition());
+            const auto*      base = flame->GetBaseObject();
+            const bool       onlyGlow = base->Is(RE::FormType::Light);
+            // A bare light source over a table can be anything; next to a candle it is the candle's
+            if ((onlyGlow && !isFixture) || !ObjectClassifier::IsFlameOf(p, lo, hi, isFixture)) {
+                continue;
+            }
+            if (!isFixture && !IsOverFootprint(ref, p)) {
+                continue;  // a fire beside furniture that stands at an angle
+            }
+            // It goes with the torch or candle it is closest to
+            const bool othersFlame = std::any_of(fixtures.begin(), fixtures.end(), [&](RE::TESObjectREFR* f) {
+                Geom::Vec3 l, h;
+                return LightWorldBox(f, l, h) && ObjectClassifier::IsFlameOf(p, l, h, true) &&
+                       (!isFixture || ((l + h) * 0.5f - p).LengthSq() < (center - p).LengthSq());
+            });
+            if (othersFlame) {
+                continue;
+            }
+            const auto desc = BuildDescriptor(flame);
+            if (desc.isQuestObject || (desc.isPersistentRef && desc.isScriptedOrLinked)) {
+                continue;
+            }
+            out.push_back(flame);
+        }
+        return out;
+    }
+
+    void DestructionController::RemoveQuietly(RE::TESObjectREFR* ref)
+    {
+        if (!ref || ref->IsDisabled()) {
+            return;
+        }
+        Physics::HavokBridge::RemoveRefCollisionFromWorld(ref);
+        if (auto* obj3D = ref->Get3D()) {
+            obj3D->SetAppCulled(true);
+        }
+        ref->Disable();
+        if (Config::GetSingleton().GetSettings().persistDestroyedAcrossSaves) {
+            BrokenObjectRecord rec{};
+            rec.refFormID = ref->GetFormID();
+            rec.kind = Geom::DestructibleKind::GenericProp;
+            if (const auto* cal = RE::Calendar::GetSingleton()) {
+                rec.brokenGameDay = cal->GetDaysPassed();
+            }
+            PersistenceStore::GetSingleton().MarkDestroyed(rec);
+        }
+    }
+
+    void DestructionController::RemoveUnbreakable(RE::FormID refFormID)
+    {
+        auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(refFormID);
+        if (!ref || ref->IsDisabled()) {
+            return;
+        }
+        spdlog::info("DestructionController: ref=0x{:08X} cannot be cut into pieces; removed because what held it broke.", refFormID);
+        const auto flames = CollectFlames(ref);
+        RemoveQuietly(ref);
+        for (auto* flame : flames) {
+            RemoveQuietly(flame);
+        }
     }
 
     void DestructionController::SetHighlightEnabled(bool on)

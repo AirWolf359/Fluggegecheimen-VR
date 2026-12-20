@@ -60,6 +60,7 @@ namespace Fluggegecheimen
         bool          isOwnedBedOrStation{ false };
         bool          isImportantUnique{ false };
         bool          hasMesh3D{ true };
+        bool          isLightOnBroken{ false };  // a torch or candle whose support just broke: it cannot stay in the air
         bool          isDecorationOnBroken{ false };  // lies wholly on an object that just broke (see IsDecorationBox)
     };
 
@@ -78,9 +79,36 @@ namespace Fluggegecheimen
         Post    // can hold boards
     };
 
+    enum class LightRole : std::uint8_t
+    {
+        None,
+        Fixture,  // a torch, candle, sconce or lantern
+        Flame     // fire, smoke or glow placed on one as an object of its own
+    };
+
+    enum class Attachment : std::uint8_t
+    {
+        None,
+        Rests,   // stands on it
+        Mounted  // hangs on its side, or just above it
+    };
+
     class ObjectClassifier
     {
     public:
+        [[nodiscard]] static LightRole ClassifyLight(std::uint8_t formType, std::string_view editorId, std::string_view modelPath);
+
+        // How a small object is held by a bigger one, going by their world boxes. What stands on the same floor is not.
+        [[nodiscard]] static Attachment ClassifyAttachment(const Geom::Vec3& lo, const Geom::Vec3& hi,
+                                                           const Geom::Vec3& supportLo, const Geom::Vec3& supportHi);
+
+        // World boxes of objects standing at an angle are much wider than the objects. Is this point, given in the
+        // object's own space, really over or in its footprint? False without bounds.
+        [[nodiscard]] static bool IsInFootprint(const Geom::Vec3& local, const Geom::Vec3& boundMin, const Geom::Vec3& boundMax, float margin);
+
+        // Does a flame at this point belong to the object in this box?
+        [[nodiscard]] static bool IsFlameOf(const Geom::Vec3& flame, const Geom::Vec3& lo, const Geom::Vec3& hi, bool isFixture);
+
         // Sizes are the model's own (unrotated) bounds. A post and its boards are separate objects that often share
         // a folder and name, so the shape decides. Posts need not be named like a sign: any tall, thin object is one.
         [[nodiscard]] static SignRole ClassifySign(std::string_view editorId, std::string_view modelPath,

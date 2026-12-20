@@ -29,8 +29,8 @@ namespace Fluggegecheimen
         bool  oneHitBreak{ false };       // debug: any hit breaks the object at once (off = each object has its own health)
 
         // [Categories]
-        bool  destroyTrees{ true };
-        bool  destroyBushes{ true };
+        bool  destroyTrees{ false };         // off: a felled tree leaves a gap until it respawns
+        bool  destroyBushes{ false };
         bool  destroyRocks{ true };
         bool  destroyFurniture{ true };
         bool  destroyContainers{ true };
@@ -60,6 +60,7 @@ namespace Fluggegecheimen
         float plantMinHeight{ 102.0f };    // plants lower than this do not break (0 = off)
         bool  dropSupportedItems{ true };    // loose items standing on / inside a broken object fall down
         bool  signsHangOnPost{ true };       // a sign on a breakable post cannot be broken itself; it goes when its post goes
+        bool  lightsBreakWithSupport{ true };  // torches on a post, candles on a table go when it goes, with their flames
         bool  breakSupportedStatics{ true }; // breakable static objects standing on it break with it (others stay)
         bool  treeBranchesSink{ true };   // boughs of a felled tree drop through the ground; only the trunk stays
         bool  branchBreak{ true };        // bushes and tree crowns break along their natural boughs

@@ -432,7 +432,9 @@ namespace
             ]
         })";
         Config::GetSingleton().LoadOverridesFromJsonString(json);
-        const auto settings = Config::GetSingleton().GetSettings();
+        auto settings = Config::GetSingleton().GetSettings();
+        Check(!settings.destroyTrees && !settings.destroyBushes && !settings.playerOnly, "Default categories");
+        settings.destroyTrees = settings.destroyBushes = true;
         const auto ovr = Config::GetSingleton().GetOverrides();
 
         ObjectDescriptor flora{};
@@ -768,6 +770,56 @@ namespace
         fp.kind = DestructibleKind::GenericProp;
         Check(FracturePlanner::PlanFracture(sheet, fp).size() > 1, "A flat cloth is cut into pieces");
     }
+
+    void TestLightsAndTheirSupports()
+    {
+        using namespace Fluggegecheimen;
+        using OC = ObjectClassifier;
+        const auto role = [](KnownFormType t, const char* model) { return OC::ClassifyLight(static_cast<std::uint8_t>(t), "", model); };
+        Check(role(KnownFormType::Light, "Clutter\\Candles\\CandleHornTable01.nif") == LightRole::Fixture, "Lit candle");
+        Check(role(KnownFormType::Light, "") == LightRole::Flame, "Bare light source");
+        Check(role(KnownFormType::Static, "Clutter/TorchSconce01.nif") == LightRole::Fixture, "Static torch");
+        Check(role(KnownFormType::MoveableStatic, "Effects\\FXFireWithEmbers01.nif") == LightRole::Flame, "Fire effect");
+        Check(role(KnownFormType::Static, "Effects\\FXWaterfallBody.nif") == LightRole::None, "Waterfall");
+        Check(role(KnownFormType::Static, "Clutter\\Barrel01.nif") == LightRole::None, "Barrel");
+        Check(role(KnownFormType::Misc, "Clutter\\Candle.nif") == LightRole::None, "Loose items fall on their own");
+
+        const Vec3 tableLo{ -60, -30, 0 }, tableHi{ 60, 30, 50 }, postLo{ -8, -8, 0 }, postHi{ 8, 8, 160 };
+        Check(OC::ClassifyAttachment({ 10, 0, 50 }, { 16, 6, 62 }, tableLo, tableHi) == Attachment::Rests, "Candle on a table");
+        Check(OC::ClassifyAttachment({ 10, 0, 25 }, { 16, 6, 37 }, tableLo, tableHi) == Attachment::Rests, "Candle on a shelf board");
+        Check(OC::ClassifyAttachment({ 64, 0, 0 }, { 84, 20, 90 }, tableLo, tableHi) == Attachment::None, "Candelabra on the floor beside it");
+        Check(OC::ClassifyAttachment({ 8, -5, 110 }, { 30, 5, 150 }, postLo, postHi) == Attachment::Mounted, "Torch on the side of a post");
+        Check(OC::ClassifyAttachment({ -5, -5, 158 }, { 5, 5, 190 }, postLo, postHi) == Attachment::Rests, "Torch on top of a post");
+        Check(OC::ClassifyAttachment({ 80, -5, 110 }, { 100, 5, 150 }, postLo, postHi) == Attachment::None, "Torch on another post");
+        Check(OC::ClassifyAttachment({ -5, -5, 200 }, { 5, 5, 220 }, tableLo, tableHi) == Attachment::None, "Lamp under the ceiling");
+        Check(OC::IsFlameOf({ 13, 3, 66 }, { 10, 0, 50 }, { 16, 6, 62 }, true), "Candle flame");
+        Check(!OC::IsFlameOf({ 0, 0, 2 }, tableLo, tableHi, false), "A fire on the floor is not the table's");
+        // A shelf turned 45 degrees: its world box reaches 57 units each way, the shelf itself is 20 deep
+        const Vec3 shelfLo{ -70, -10, 0 }, shelfHi{ 70, 10, 120 };
+        Check(OC::IsInFootprint({ 60, 8, 60 }, shelfLo, shelfHi, 4.0f), "On the shelf");
+        Check(!OC::IsInFootprint({ 0, 40, 60 }, shelfLo, shelfHi, 4.0f), "On the wall beside the shelf");
+        Check(!OC::IsInFootprint({ 0, 0, 0 }, {}, {}, 4.0f), "No bounds");
+
+        Settings         settings{};
+        OverrideDatabase never{};
+        never.rules.push_back({ "brazier|lantern", DestructibleKind::None, 1.0f });
+        ObjectDescriptor d{};
+        d.formType = static_cast<std::uint8_t>(KnownFormType::Light);
+        d.modelPath = "Clutter\\Lantern01.nif";
+        d.diagonalExtent = 4.0f;
+        Check(!OC::Classify(d, settings, never).destructible, "A light cannot be broken by hitting it");
+        d.isLightOnBroken = true;
+        Check(OC::Classify(d, settings, never).destructible, "It goes when its support goes");
+        d.isPersistentRef = d.isScriptedOrLinked = true;
+        Check(!OC::Classify(d, settings, never).destructible, "Scripted lights are left alone");
+
+        auto& cfg = Config::GetSingleton();
+        cfg.ResetToDefaults();
+        Check(cfg.GetSettings().lightsBreakWithSupport, "On by default");
+        cfg.LoadFromIniString("bLightsBreakWithSupport=false\n");
+        Check(!cfg.GetSettings().lightsBreakWithSupport, "bLightsBreakWithSupport is read");
+        cfg.ResetToDefaults();
+    }
 }
 
 int main()
@@ -787,9 +839,10 @@ int main()
     TestBreakQueueSpreadsBursts();
     TestFloorGuard();
     TestDecorationsBreakWithTheirFurniture();
+    TestLightsAndTheirSupports();
 
     if (g_failures == 0) {
-        std::cout << "[FluggegecheimenTests] All 15 unit test suites PASSED.\n";
+        std::cout << "[FluggegecheimenTests] All 16 unit test suites PASSED.\n";
         return 0;
     }
     std::cerr << "[FluggegecheimenTests] FAILED suites: " << g_failures << "\n";

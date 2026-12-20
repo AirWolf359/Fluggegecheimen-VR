@@ -98,6 +98,61 @@ namespace Fluggegecheimen
         return SignRole::Board;
     }
 
+    LightRole ObjectClassifier::ClassifyLight(std::uint8_t formType, std::string_view editorId, std::string_view modelPath)
+    {
+        std::string model = ToLower(modelPath);
+        std::replace(model.begin(), model.end(), '/', '\\');
+        const auto type = static_cast<KnownFormType>(formType);
+        const bool isLight = type == KnownFormType::Light;
+        if (!isLight && type != KnownFormType::Static && type != KnownFormType::MoveableStatic && type != KnownFormType::Activator) {
+            return LightRole::None;
+        }
+        if (isLight && model.empty()) {
+            return LightRole::Flame;  // just the glow
+        }
+        if (ContainsAny(model, { "effects\\", "\\fx" }) || model.starts_with("fx")) {
+            return isLight || ContainsAny(model, { "fire", "flame", "smoke", "ember", "candle", "torch", "glow" }) ? LightRole::Flame : LightRole::None;
+        }
+        if (isLight) {
+            return LightRole::Fixture;
+        }
+        const std::string names = ToLower(editorId) + " " + model;
+        return ContainsAny(names, { "candle", "torch", "sconce", "lantern", "brazier" }) && !ContainsAny(names, { "torchbug" })
+                   ? LightRole::Fixture
+                   : LightRole::None;
+    }
+
+    Attachment ObjectClassifier::ClassifyAttachment(const Geom::Vec3& lo, const Geom::Vec3& hi,
+                                                    const Geom::Vec3& supportLo, const Geom::Vec3& supportHi)
+    {
+        const float cx = (lo.x + hi.x) * 0.5f, cy = (lo.y + hi.y) * 0.5f;
+        const bool  over = cx >= supportLo.x - 4.0f && cx <= supportHi.x + 4.0f && cy >= supportLo.y - 4.0f && cy <= supportHi.y + 4.0f;
+        if (over && lo.z >= supportLo.z + 2.0f && lo.z <= supportHi.z + 3.0f) {
+            return Attachment::Rests;
+        }
+        constexpr float kGap = 10.0f;
+        const bool      touches = lo.x <= supportHi.x + kGap && hi.x >= supportLo.x - kGap && lo.y <= supportHi.y + kGap && hi.y >= supportLo.y - kGap &&
+                             lo.z <= supportHi.z + kGap && hi.z >= supportLo.z - kGap;
+        // A candelabra next to a table stands on the floor like the table does
+        const bool raised = lo.z >= supportLo.z + std::max(12.0f, (supportHi.z - supportLo.z) * 0.15f);
+        return touches && raised ? Attachment::Mounted : Attachment::None;
+    }
+
+    bool ObjectClassifier::IsInFootprint(const Geom::Vec3& local, const Geom::Vec3& boundMin, const Geom::Vec3& boundMax, float margin)
+    {
+        return boundMax.x > boundMin.x && boundMax.y > boundMin.y && local.x >= boundMin.x - margin && local.x <= boundMax.x + margin &&
+               local.y >= boundMin.y - margin && local.y <= boundMax.y + margin;
+    }
+
+    bool ObjectClassifier::IsFlameOf(const Geom::Vec3& flame, const Geom::Vec3& lo, const Geom::Vec3& hi, bool isFixture)
+    {
+        const float side = isFixture ? 15.0f : 4.0f;
+        const float above = isFixture ? 30.0f : 15.0f;
+        const float below = isFixture ? 5.0f : -8.0f;  // a fire on the floor is not the table's
+        return flame.x >= lo.x - side && flame.x <= hi.x + side && flame.y >= lo.y - side && flame.y <= hi.y + side &&
+               flame.z >= lo.z - below && flame.z <= hi.z + above;
+    }
+
     bool ObjectClassifier::IsTransientEffect(std::uint8_t formType)
     {
         if (formType >= static_cast<std::uint8_t>(KnownFormType::ProjectileMissile) &&
@@ -149,7 +204,7 @@ namespace Fluggegecheimen
         if (IsTransientEffect(desc.refFormType) || IsTransientEffect(desc.formType)) {
             return { false, Geom::DestructibleKind::None, 0.0f, "ProjectileOrEffect" };
         }
-        if (desc.formType == static_cast<std::uint8_t>(KnownFormType::Light)) {
+        if (desc.formType == static_cast<std::uint8_t>(KnownFormType::Light) && !desc.isLightOnBroken) {
             return { false, Geom::DestructibleKind::None, 0.0f, "LightProtected" };
         }
         if (settings.protectQuestRefs && desc.isQuestObject) {
@@ -187,6 +242,12 @@ namespace Fluggegecheimen
                     return { false, Geom::DestructibleKind::None, 0.0f, "Blacklisted" };
                 }
             }
+        }
+
+        // Quest, scripted, unique and blacklisted ones were sorted out above. Categories, size and "never breaks" rules
+        // are about hitting it; this one would otherwise hang in the air.
+        if (desc.isLightOnBroken) {
+            return { true, Geom::DestructibleKind::GenericProp, 1.0f, "OK" };
         }
 
         // Extra prop groups (fences, carts, household props, lights/signs, nature debris, dungeon props).

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0 VR test7 (modified version, 2026-12-20)
+Made by H☬SE:
+- Torches on a post and candles on a table or shelf no longer float when it breaks: they break with it
+  (`bLightsBreakWithSupport`). Lights that a wall, the floor or other furniture also holds stay.
+- Flames, smoke and glow placed as objects of their own go out with the torch or candle they belong to.
+- Flame sheets in a mesh no longer turn into solid pieces.
+- What loses its support but cannot be cut into pieces vanishes instead of hanging in the air.
+
+Added while merging (test7b):
+- A wall torch or a separate fire beside furniture that stands at an angle is no longer taken for part of it.
+- Trees and bushes do not break by default (`bDestroyTrees`, `bDestroyBushes`). NPC hits still break things
+  (`bPlayerOnly=false`).
+
 ## 1.3.0 VR test6 (modified version)
 Floor and room fixes made by H☬SE:
 - Pieces no longer fall through floors indoors: they start on the floor instead of in it, are checked continuously
