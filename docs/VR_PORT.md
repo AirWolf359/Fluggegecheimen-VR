@@ -8,13 +8,21 @@ about 9 minutes; test3 was tried indoors and its pieces are visible in Dragonsre
 people and mostly did what it should, but the game froze once in a large fight; the cause is not known. test5 ran
 for about 15 minutes, including a brawl in Dragonsreach, without a freeze or an error. The first
 test6 build was played for 11 minutes without a crash, but raised some pieces far too high; the build after it
-(`VR test6b loaded`) fixes that and is not tested in the game yet. Try it on a spare save first.
+(`VR test6b loaded`) fixes that and ran for 14 minutes with 209 broken objects and no crash. test7 (`VR test7b loaded`)
+is not tested in the game yet. Try it on a spare save first.
 
 ## Changes in test7
 
-Torches and candles break with what holds them (not tested in the game yet). Log lines to look for: `light 0x... on broken`,
+Made by H☬SE: torches and candles break with what holds them, and their flames go out. Log lines to look for: `light 0x... on broken`,
 `held N lights, N flames`, `cannot be cut into pieces`. Lanterns and braziers still cannot be broken by hitting them, but
 they go when their support does.
+
+Added while merging:
+
+- A torch or fire beside furniture that stands at an angle is checked against the furniture's real outline, so a torch
+  held by a wall stays.
+- **New defaults:** trees and bushes do not break (`bDestroyTrees`, `bDestroyBushes`). An INI you already have keeps its own
+  values. Set both to `true` to fell trees again. Cobwebs and mushrooms count as bushes.
 
 ## Changes in test6
 

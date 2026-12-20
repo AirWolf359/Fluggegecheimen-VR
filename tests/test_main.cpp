@@ -432,7 +432,9 @@ namespace
             ]
         })";
         Config::GetSingleton().LoadOverridesFromJsonString(json);
-        const auto settings = Config::GetSingleton().GetSettings();
+        auto settings = Config::GetSingleton().GetSettings();
+        Check(!settings.destroyTrees && !settings.destroyBushes && !settings.playerOnly, "Default categories");
+        settings.destroyTrees = settings.destroyBushes = true;
         const auto ovr = Config::GetSingleton().GetOverrides();
 
         ObjectDescriptor flora{};
@@ -792,6 +794,11 @@ namespace
         Check(OC::ClassifyAttachment({ -5, -5, 200 }, { 5, 5, 220 }, tableLo, tableHi) == Attachment::None, "Lamp under the ceiling");
         Check(OC::IsFlameOf({ 13, 3, 66 }, { 10, 0, 50 }, { 16, 6, 62 }, true), "Candle flame");
         Check(!OC::IsFlameOf({ 0, 0, 2 }, tableLo, tableHi, false), "A fire on the floor is not the table's");
+        // A shelf turned 45 degrees: its world box reaches 57 units each way, the shelf itself is 20 deep
+        const Vec3 shelfLo{ -70, -10, 0 }, shelfHi{ 70, 10, 120 };
+        Check(OC::IsInFootprint({ 60, 8, 60 }, shelfLo, shelfHi, 4.0f), "On the shelf");
+        Check(!OC::IsInFootprint({ 0, 40, 60 }, shelfLo, shelfHi, 4.0f), "On the wall beside the shelf");
+        Check(!OC::IsInFootprint({ 0, 0, 0 }, {}, {}, 4.0f), "No bounds");
 
         Settings         settings{};
         OverrideDatabase never{};

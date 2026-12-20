@@ -1700,6 +1700,23 @@ namespace Fluggegecheimen
             return true;
         }
 
+        // World boxes are too wide for what stands at an angle: a torch on the wall can be inside a shelf's box
+        bool IsOverFootprint(RE::TESObjectREFR* support, const Geom::Vec3& worldPoint)
+        {
+            auto*       base = support->GetBaseObject();
+            const auto* bo = base ? base->As<RE::TESBoundObject>() : nullptr;
+            const auto* obj3D = support->Get3D();
+            if (!bo || !obj3D) {
+                return false;
+            }
+            const float scale = std::max(support->GetScale(), 0.01f);
+            const auto  local = obj3D->world.rotate.Transpose() * (ToNi(worldPoint) - obj3D->world.translate) / scale;
+            const auto& lo = bo->boundData.boundMin;
+            const auto& hi = bo->boundData.boundMax;
+            return ObjectClassifier::IsInFootprint(ToGeom(local), { static_cast<float>(lo.x), static_cast<float>(lo.y), static_cast<float>(lo.z) },
+                                                   { static_cast<float>(hi.x), static_cast<float>(hi.y), static_cast<float>(hi.z) }, 4.0f / scale);
+        }
+
         // Is there a wall, a floor or another piece of furniture that holds this light as well?
         bool HasOtherSupport(RE::TESObjectREFR* light, const Geom::Vec3& lo, const Geom::Vec3& hi, Attachment how, RE::FormID brokenID)
         {
@@ -1769,7 +1786,10 @@ namespace Fluggegecheimen
             if (!r->Get3D() || !LightWorldBox(r, l, h)) {
                 continue;
             }
-            const auto how = ObjectClassifier::ClassifyAttachment(l, h, lo, hi);
+            auto how = ObjectClassifier::ClassifyAttachment(l, h, lo, hi);
+            if (how == Attachment::Rests && !IsOverFootprint(support, (l + h) * 0.5f)) {
+                how = Attachment::Mounted;  // only beside it: a wall may hold it
+            }
             if (how != Attachment::None && !HasOtherSupport(r, l, h, how, support->GetFormID())) {
                 out.push_back(r);
             }
@@ -1798,6 +1818,9 @@ namespace Fluggegecheimen
             // A bare light source over a table can be anything; next to a candle it is the candle's
             if ((onlyGlow && !isFixture) || !ObjectClassifier::IsFlameOf(p, lo, hi, isFixture)) {
                 continue;
+            }
+            if (!isFixture && !IsOverFootprint(ref, p)) {
+                continue;  // a fire beside furniture that stands at an angle
             }
             // It goes with the torch or candle it is closest to
             const bool othersFlame = std::any_of(fixtures.begin(), fixtures.end(), [&](RE::TESObjectREFR* f) {

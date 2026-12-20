@@ -102,6 +102,10 @@ namespace Fluggegecheimen
         [[nodiscard]] static Attachment ClassifyAttachment(const Geom::Vec3& lo, const Geom::Vec3& hi,
                                                            const Geom::Vec3& supportLo, const Geom::Vec3& supportHi);
 
+        // World boxes of objects standing at an angle are much wider than the objects. Is this point, given in the
+        // object's own space, really over or in its footprint? False without bounds.
+        [[nodiscard]] static bool IsInFootprint(const Geom::Vec3& local, const Geom::Vec3& boundMin, const Geom::Vec3& boundMax, float margin);
+
         // Does a flame at this point belong to the object in this box?
         [[nodiscard]] static bool IsFlameOf(const Geom::Vec3& flame, const Geom::Vec3& lo, const Geom::Vec3& hi, bool isFixture);
 

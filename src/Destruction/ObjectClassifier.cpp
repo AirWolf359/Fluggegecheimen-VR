@@ -138,6 +138,12 @@ namespace Fluggegecheimen
         return touches && raised ? Attachment::Mounted : Attachment::None;
     }
 
+    bool ObjectClassifier::IsInFootprint(const Geom::Vec3& local, const Geom::Vec3& boundMin, const Geom::Vec3& boundMax, float margin)
+    {
+        return boundMax.x > boundMin.x && boundMax.y > boundMin.y && local.x >= boundMin.x - margin && local.x <= boundMax.x + margin &&
+               local.y >= boundMin.y - margin && local.y <= boundMax.y + margin;
+    }
+
     bool ObjectClassifier::IsFlameOf(const Geom::Vec3& flame, const Geom::Vec3& lo, const Geom::Vec3& hi, bool isFixture)
     {
         const float side = isFixture ? 15.0f : 4.0f;

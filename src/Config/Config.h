@@ -29,8 +29,8 @@ namespace Fluggegecheimen
         bool  oneHitBreak{ false };       // debug: any hit breaks the object at once (off = each object has its own health)
 
         // [Categories]
-        bool  destroyTrees{ true };
-        bool  destroyBushes{ true };
+        bool  destroyTrees{ false };         // off: a felled tree leaves a gap until it respawns
+        bool  destroyBushes{ false };
         bool  destroyRocks{ true };
         bool  destroyFurniture{ true };
         bool  destroyContainers{ true };

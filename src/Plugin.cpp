@@ -107,7 +107,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 
     const auto runtimeVer = REL::Module::get().version();
     spdlog::info(
-        "{} v{} VR test7 loaded (runtime {}.{}.{}.{}).",
+        "{} v{} VR test7b loaded (runtime {}.{}.{}.{}).",
         Version::NAME,
         Version::STRING,
         runtimeVer.major(),
