@@ -237,6 +237,11 @@ namespace Fluggegecheimen
         const std::string lowModel = ToLower(desc.modelPath);
         const std::string combined = lowEdid + " " + lowModel + " " + ToLower(desc.displayName);
 
+        // Effects another mod places for a moment and removes itself, such as Durability VR's broken shield
+        if (lowModel.rfind("durability\\", 0) == 0 || lowModel.rfind("meshes\\durability\\", 0) == 0) {
+            return { false, Geom::DestructibleKind::None, 0.0f, "OtherModsEffect" };
+        }
+
         if (!overrides.blacklistedModels.empty()) {
             std::string normModel = lowModel;
             for (auto& c : normModel) {

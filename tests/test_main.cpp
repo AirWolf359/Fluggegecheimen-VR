@@ -792,6 +792,14 @@ namespace
         d.isQuestObject = true;
         Check(!OC::Classify(d, settings, none).destructible, "Quest objects stay");
 
+        ObjectDescriptor shield{};
+        shield.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        shield.modelPath = "durability\\ExplodingShield.nif";
+        shield.diagonalExtent = 60.0f;
+        Check(OC::Classify(shield, settings, none).reason == std::string("OtherModsEffect"), "Durability VR's broken shield is left alone");
+        shield.isFalling = true;
+        Check(!OC::Classify(shield, settings, none).destructible, "Also when it would fall");
+
         // A flat box, well away from its own origin
         RawMesh box;
         SubMesh sm;

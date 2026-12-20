@@ -18,6 +18,7 @@ builds keep their names below and would have been:
 - Urns, jars and other containers on broken furniture are noticed. Empty ones fall; the others break and spill their contents.
 - Breaking an urn or pot that is a container spills its contents instead of deleting them.
 - What also stands on something else stays when one of the two breaks.
+- Durability VR's effects, such as a broken shield bursting apart, are no longer broken into pieces themselves.
 - Freeze detector: if the game stops for 10 seconds, the log says whether it stopped inside this mod, at which step, and
   which modules are on the main thread's stack (`FreezeWatch` lines).
 
