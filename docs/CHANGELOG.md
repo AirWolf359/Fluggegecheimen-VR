@@ -9,7 +9,10 @@ Floor and room fixes made by H☬SE:
 - Pieces are never dropped as "unloaded" while the player is in their cell.
 
 Added while merging:
-- Rock flakes are not put back into the rock they came from.
+- Rock flakes are not put back into the rock they came from, nor shot out of it.
+- Pieces are only put back when they went through something that can really stop them.
+- The floor is searched near the foot of the broken object, so pieces are no longer raised onto what stands on it.
+- Small decorations on broken furniture break with it even if their folder is protected (table runners in Dragonsreach).
 - The floor is found under piles of up to 15 loose objects (was 3).
 
 ## 1.3.0 VR test5 (modified version)

@@ -44,21 +44,24 @@ namespace Fluggegecheimen::Physics
             return;  // resting: costs nothing
         }
         SolidHit hit{};
-        if (!HavokBridge::CastSolid(world, s.guardPos, pos, s.sourceRefFormID, hit)) {
+        const auto layer = static_cast<std::uint32_t>(s.rigidBody->collidable.GetCollisionLayer());
+        if (!HavokBridge::CastSolid(world, s.guardPos, pos, layer, s.sourceRefFormID, hit)) {
             s.guardPos = pos;
             return;
         }
         constexpr int kMaxRescues = 10;
         if (++s.rescues > kMaxRescues) {
             s.guarded = false;
+            spdlog::info("ShardManager: piece {} keeps going through layer {} of ref=0x{:08X}; left alone after {} times.",
+                         s.id, hit.layer, hit.refFormID, kMaxRescues);
             return;
         }
         const float clearance = std::clamp(std::min({ s.halfExtents.x, s.halfExtents.y, s.halfExtents.z }), 3.0f, 12.0f);
         s.rescuePos = Geom::BackThroughSurface(s.guardPos, hit.point, hit.normal, clearance);
         static int s_logged = 0;
-        if (s_logged++ < 100) {
-            spdlog::info("ShardManager: piece {} went through a surface at ({:.0f},{:.0f},{:.0f}), normal z={:.2f}; put back (#{}).",
-                         s.id, hit.point.x, hit.point.y, hit.point.z, hit.normal.z, s.rescues);
+        if (s.rescues == 1 && s_logged++ < 200) {  // once per piece
+            spdlog::info("ShardManager: piece {} went through a surface at ({:.0f},{:.0f},{:.0f}), normal z={:.2f}, layer={}, ref=0x{:08X}; put back.",
+                         s.id, hit.point.x, hit.point.y, hit.point.z, hit.normal.z, hit.layer, hit.refFormID);
         }
         if (HavokBridge::MoveBody(world, s.rigidBody, s.rescuePos)) {
             s.guardPos = s.rescuePos;

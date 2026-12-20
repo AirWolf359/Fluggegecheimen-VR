@@ -118,6 +118,14 @@ namespace Fluggegecheimen
         }
     }
 
+    bool ObjectClassifier::IsDecorationBox(const Geom::Vec3& lo, const Geom::Vec3& hi, const Geom::Vec3& supportLo, const Geom::Vec3& supportHi)
+    {
+        constexpr float kSide = 8.0f;   // cloth hangs a little over the edge
+        constexpr float kAbove = 40.0f;  // candle holders, busts
+        return lo.x >= supportLo.x - kSide && hi.x <= supportHi.x + kSide && lo.y >= supportLo.y - kSide && hi.y <= supportHi.y + kSide &&
+               lo.z >= supportLo.z + 2.0f && hi.z <= supportHi.z + kAbove;
+    }
+
     ClassificationResult ObjectClassifier::Classify(
         const ObjectDescriptor& desc,
         const Settings&         settings,
@@ -224,11 +232,17 @@ namespace Fluggegecheimen
         const bool isPlantAsset = ContainsAny(lowModel, { "landscape\\trees\\", "landscape\\plants\\", "\\plants\\", "\\trees\\" }) ||
                                   desc.formType == static_cast<std::uint8_t>(KnownFormType::Tree) ||
                                   desc.formType == static_cast<std::uint8_t>(KnownFormType::Flora);
+        // Protected by its name or folder only (a table runner lies in architecture\whiterun), but what it lay on is gone
+        bool isOrphan = false;
         for (const auto& prot : overrides.protectedEditorIds) {
             if (isFenceOrCart || isPlantAsset) {
                 break;
             }
             if (!prot.empty() && (lowEdid.find(prot) != std::string::npos || lowModel.find(prot) != std::string::npos)) {
+                if (desc.isDecorationOnBroken) {
+                    isOrphan = true;
+                    break;
+                }
                 return { false, Geom::DestructibleKind::None, 0.0f, "ProtectedArchitecture" };
             }
         }
@@ -244,7 +258,10 @@ namespace Fluggegecheimen
                 "pine", "aspen", "birch", "deadwood"
             });
             if (!isNaturalVegetation && !isDestructibleAsset && !isFenceOrCart) {
-                return { false, Geom::DestructibleKind::None, 0.0f, "ArchitectureMesh" };
+                if (!desc.isDecorationOnBroken) {
+                    return { false, Geom::DestructibleKind::None, 0.0f, "ArchitectureMesh" };
+                }
+                isOrphan = true;
             }
         }
 
@@ -334,6 +351,10 @@ namespace Fluggegecheimen
                 kind = Geom::DestructibleKind::GenericProp;
                 break;
             }
+        }
+
+        if (isOrphan && !matchedOverride) {
+            kind = Geom::DestructibleKind::GenericProp;  // its name says where it belongs, not what it is
         }
 
         // Check category toggles (promote bush-named Tree overrides so shrubs don't spawn huge tree stumps)

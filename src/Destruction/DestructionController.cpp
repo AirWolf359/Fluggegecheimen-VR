@@ -2,6 +2,7 @@
 #include <unordered_set>
 #include "Destruction/DestructionController.h"
 #include "Destruction/BreakHighlighter.h"
+#include "Geometry/FloorGuard.h"
 
 #include "Destruction/PersistenceStore.h"
 #include "Engine/GroundDents.h"
@@ -22,6 +23,8 @@ namespace Fluggegecheimen
 {
     namespace
     {
+        bool IsDecorationOn(RE::TESObjectREFR* decoration, RE::TESObjectREFR* support);
+
         Geom::Vec3 ToGeom(const RE::NiPoint3& p) noexcept
         {
             return { p.x, p.y, p.z };
@@ -630,7 +633,11 @@ namespace Fluggegecheimen
                 } else {
                     // Without this the failed job stayed queued and the object could never break again.
                     ForgetPendingJob(job.refFormID);
-                    spdlog::warn("DestructionController: mesh readback failed for ref=0x{:08X}.", job.refFormID);
+                    const auto* failedRef = RE::TESForm::LookupByID<RE::TESObjectREFR>(job.refFormID);
+                    const auto* failedBase = failedRef ? failedRef->GetBaseObject() : nullptr;
+                    const auto* failedModel = failedBase ? failedBase->As<RE::TESModel>() : nullptr;
+                    spdlog::warn("DestructionController: mesh readback failed for ref=0x{:08X} model='{}'.", job.refFormID,
+                                 failedModel && failedModel->GetModel() ? failedModel->GetModel() : "");
                 }
             });
 
@@ -833,6 +840,13 @@ namespace Fluggegecheimen
             std::erase_if(staticsOnTop, [&](auto* st) { return std::find(hangingSigns.begin(), hangingSigns.end(), st) != hangingSigns.end(); });
         }
 
+        std::unordered_set<RE::FormID> decorations;  // asked now: the bounds need the 3D
+        for (auto* st : staticsOnTop) {
+            if (IsDecorationOn(st, ref)) {
+                decorations.insert(st->GetFormID());
+            }
+        }
+
         // Critical physics sequence: remove intact object's collision & hide BEFORE spawning shard rigid bodies!
         RE::NiNode* parentNode = ResolveAttachParent(cell, ref->Get3D());
         Physics::HavokBridge::RemoveRefCollisionFromWorld(ref);
@@ -849,8 +863,12 @@ namespace Fluggegecheimen
         }
         if (settings.breakSupportedStatics) {
             for (auto* st : staticsOnTop) {
-                const auto cls = ClassifyReference(st);
-                if (cls.destructible) {
+                const auto cls = ClassifyReference(st, nullptr, decorations.contains(st->GetFormID()));
+                if (!cls.destructible) {
+                    const auto* stModel = st->GetBaseObject()->As<RE::TESModel>();
+                    spdlog::info("DestructionController: ref=0x{:08X} stays although what it stood on broke: reason={} model='{}'.",
+                                 st->GetFormID(), cls.reason, stModel && stModel->GetModel() ? stModel->GetModel() : "");
+                } else {
                     const auto& sp = st->GetPosition();
                     BeginFractureRef(st, cls.kind, Geom::Vec3{ sp.x, sp.y, sp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false, true);
                 }
@@ -1024,15 +1042,28 @@ namespace Fluggegecheimen
             }
         }
 
-        float topZ = -std::numeric_limits<float>::max();
+        const auto PieceRotation = [&](const Geom::PlannedShard& pshard) {
+            RE::NiMatrix3 pieceRot{};
+            for (int i = 0; i < 3; ++i) {
+                for (int j = 0; j < 3; ++j) {
+                    pieceRot.entry[i][j] = pshard.localRotation.m[i][j];
+                }
+            }
+            return worldTransform.rotate * pieceRot;
+        };
+        float lowestZ = std::numeric_limits<float>::max();
         for (const auto& pshard : planned) {
-            topZ = std::max(topZ, (worldTransform.translate + worldTransform.rotate * ToNi(pshard.localOffset)).z);
+            const auto  rot = PieceRotation(pshard);
+            const float z = (worldTransform.translate + worldTransform.rotate * ToNi(pshard.localOffset)).z;
+            lowestZ = std::min(lowestZ, z - Geom::BoxReachDown({ rot.entry[2][0], rot.entry[2][1], rot.entry[2][2] }, pshard.boxHalfExtents));
         }
+        const float floorSearchTop = Geom::FloorSearchTop(lowestZ);
         // A chipped rock stays, with its collision: its flakes lie on it, not in a floor
         const auto* sourceRef = RE::TESForm::LookupByID<RE::TESObjectREFR>(sourceRefFormID);
         const bool  sourceGone = !sourceRef || sourceRef->IsDisabled();
         int   liftedCount = 0;
         float maxLift = 0.0f;
+        Physics::SolidHit maxLiftFloor{};
 
         for (auto& pshard : planned) {
             auto visual = Engine::RuntimeMeshBuilder::BuildShardNode(
@@ -1057,15 +1088,7 @@ namespace Fluggegecheimen
 
             Physics::BodySpawnDesc bdesc{};
             bdesc.worldPosSkyrim = shardWorldPos;
-            {
-                RE::NiMatrix3 pieceRot{};
-                for (int i = 0; i < 3; ++i) {
-                    for (int j = 0; j < 3; ++j) {
-                        pieceRot.entry[i][j] = pshard.localRotation.m[i][j];
-                    }
-                }
-                bdesc.worldRotSkyrim = worldTransform.rotate * pieceRot;
-            }
+            bdesc.worldRotSkyrim = PieceRotation(pshard);
             bdesc.halfExtentsSkyrim = pshard.boxHalfExtents;
             bdesc.linearVelocitySkyrim = isStaticPiece ? Geom::Vec3{} : worldLinVel;
             bdesc.angularVelocityRad = isStaticPiece ? Geom::Vec3{} : worldAngVel;
@@ -1085,10 +1108,15 @@ namespace Fluggegecheimen
                                              : Physics::HavokBridge::DebrisLayer();
             bdesc.systemGroup = isStaticPiece ? 0 : breakSystemGroup;
             const bool landsOnFloors = !isStaticPiece && !pshard.visualOnly && !pshard.sinkThrough;
+            bdesc.continuous = sourceGone;
             if (landsOnFloors && sourceGone) {
-                if (const float lift = Physics::HavokBridge::LiftOutOfFloor(bhkWorld, bdesc, topZ, sourceRefFormID); lift > 0.0f) {
+                Physics::SolidHit floorHit{};
+                if (const float lift = Physics::HavokBridge::LiftOutOfFloor(bhkWorld, bdesc, floorSearchTop, sourceRefFormID, floorHit); lift > 0.0f) {
                     ++liftedCount;
-                    maxLift = std::max(maxLift, lift);
+                    if (lift > maxLift) {
+                        maxLift = lift;
+                        maxLiftFloor = floorHit;
+                    }
                     shardWorldPos = bdesc.worldPosSkyrim;
                 }
             }
@@ -1167,8 +1195,8 @@ namespace Fluggegecheimen
             ++spawnedCount;
         }
         if (liftedCount > 0) {
-            spdlog::info("DestructionController: {} of {} pieces started in the floor and were raised (up to {:.1f}).",
-                         liftedCount, spawnedCount, maxLift);
+            spdlog::info("DestructionController: {} of {} pieces started in the floor and were raised (up to {:.1f}, by layer={} of ref=0x{:08X}).",
+                         liftedCount, spawnedCount, maxLift, maxLiftFloor.layer, maxLiftFloor.refFormID);
         }
 
         return spawnedCount;
@@ -1320,9 +1348,11 @@ namespace Fluggegecheimen
 
     ClassificationResult DestructionController::ClassifyReference(
         RE::TESObjectREFR* ref,
-        ObjectDescriptor*  outDesc) const
+        ObjectDescriptor*  outDesc,
+        bool               decorationOnBroken) const
     {
-        const ObjectDescriptor desc = BuildDescriptor(ref);
+        ObjectDescriptor desc = BuildDescriptor(ref);
+        desc.isDecorationOnBroken = decorationOnBroken;
         if (outDesc) {
             *outDesc = desc;
         }
@@ -1439,6 +1469,14 @@ namespace Fluggegecheimen
             return true;
         }
 
+        // A table runner, a candle holder: a static wholly on or in the object, not a structure it touches
+        bool IsDecorationOn(RE::TESObjectREFR* decoration, RE::TESObjectREFR* support)
+        {
+            RE::NiPoint3 dLo, dHi, sLo, sHi;
+            return RefWorldBox(decoration, dLo, dHi) && RefWorldBox(support, sLo, sHi) &&
+                   ObjectClassifier::IsDecorationBox(ToGeom(dLo), ToGeom(dHi), ToGeom(sLo), ToGeom(sHi));
+        }
+
         bool IsLooseItem(RE::TESForm* base)
         {
             switch (base->GetFormType()) {
@@ -1488,6 +1526,9 @@ namespace Fluggegecheimen
                 loose.push_back(r);
             } else if (r->GetBaseObject()->GetFormType() == RE::FormType::Static ||
                        r->GetBaseObject()->GetFormType() == RE::FormType::MovableStatic) {
+                if (const auto* stat = r->GetBaseObject()->As<RE::TESObjectSTAT>(); stat && (stat->GetFormFlags() & (1u << 23)) != 0) {
+                    return RE::BSContainer::ForEachResult::kContinue;  // an editor marker (idle spot, heading)
+                }
                 // A big static on top is more likely a structure our object sits under: leave those
                 if ((h2.x - l2.x) < (hi.x - lo.x) * 1.5f && (h2.y - l2.y) < (hi.y - lo.y) * 1.5f) {
                     statics.push_back(r);

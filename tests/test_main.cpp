@@ -719,6 +719,54 @@ namespace
             Check(std::abs(p.z - 4.0f) < 1e-4f, "A fallen piece goes back above the floor");
         }
         Check(Geom::BackThroughSurface({ -5, 0, 10 }, { 0, 0, 10 }, { 1, 0, 0 }, 4.0f).x < 0.0f, "A piece goes back to its side of a wall");
+
+        // A shelf standing at 0: the bottle on its top board (70) must not count as the floor, a floor at 5 must
+        Check(Geom::FloorSearchTop(0.0f) < 70.0f && Geom::FloorSearchTop(0.0f) > 5.0f, "The floor is searched near the object's foot");
+
+        const std::uint64_t debris = 0x01013049023A6637ull;  // small debris in the game's own table
+        for (const std::uint32_t layer : { 1u, 13u, 17u }) {
+            Check(Geom::LayerStops(debris, layer), "Statics, terrain and ground stop pieces");
+        }
+        for (const std::uint32_t layer : { 15u, 27u, 31u, 64u }) {
+            Check(!Geom::LayerStops(debris, layer), "Non-collidable, invisible walls and stair helpers do not stop pieces");
+        }
+    }
+
+    void TestDecorationsBreakWithTheirFurniture()
+    {
+        using Fluggegecheimen::ObjectClassifier;
+        // Dragonsreach: NobleTableLong03 and its runner, bounds from Skyrim.esm
+        const Vec3 tableLo{ -302, -60, 0 }, tableHi{ 302, 60, 64 };
+        Check(ObjectClassifier::IsDecorationBox({ -302, -37, 24 }, { 302, 37, 63 }, tableLo, tableHi), "A runner lies on its table");
+        Check(!ObjectClassifier::IsDecorationBox({ -128, -128, 0 }, { 128, 128, 0 }, tableLo, tableHi), "A floor tile is no decoration");
+        Check(!ObjectClassifier::IsDecorationBox({ -35, -36, -31 }, { 34, 36, 514 }, tableLo, tableHi), "A pillar is no decoration");
+        Check(!ObjectClassifier::IsDecorationBox({ -302, 50, 10 }, { 302, 90, 63 }, tableLo, tableHi), "A wall panel behind it is no decoration");
+
+        auto& cfg = Fluggegecheimen::Config::GetSingleton();
+        cfg.ResetToDefaults();
+        auto overrides = cfg.GetOverrides();
+        overrides.protectedEditorIds = { "whiterun", "arch" };
+        Fluggegecheimen::ObjectDescriptor d{};
+        d.refFormType = 0x3D;
+        d.formType = 34;
+        d.editorId = "NobleTableLong03ClothWR01";
+        d.modelPath = "Architecture\\WhiteRun\\WRClutter\\NobleTableLong03ClothWR01.nif";
+        d.diagonalExtent = 610.0f;
+        Check(!ObjectClassifier::Classify(d, cfg.GetSettings(), overrides).destructible, "The runner cannot be broken by itself");
+        d.isDecorationOnBroken = true;
+        const auto cls = ObjectClassifier::Classify(d, cfg.GetSettings(), overrides);
+        Check(cls.destructible && cls.kind == DestructibleKind::GenericProp, "The runner breaks with its table");
+        d.isQuestObject = true;
+        Check(!ObjectClassifier::Classify(d, cfg.GetSettings(), overrides).destructible, "Quest objects stay protected");
+
+        // Cloth is a sheet without thickness: it must still give pieces
+        auto sheet = MakeBoxMesh(302, 37, 0);
+        sheet.submeshes[0].vertices.resize(12);
+        sheet.submeshes[0].indices.resize(12);
+        sheet.RecomputeBounds();
+        FractureParams fp{};
+        fp.kind = DestructibleKind::GenericProp;
+        Check(FracturePlanner::PlanFracture(sheet, fp).size() > 1, "A flat cloth is cut into pieces");
     }
 }
 
@@ -738,9 +786,10 @@ int main()
     TestProjectilesAndEffectsNeverBreak();
     TestBreakQueueSpreadsBursts();
     TestFloorGuard();
+    TestDecorationsBreakWithTheirFurniture();
 
     if (g_failures == 0) {
-        std::cout << "[FluggegecheimenTests] All 14 unit test suites PASSED.\n";
+        std::cout << "[FluggegecheimenTests] All 15 unit test suites PASSED.\n";
         return 0;
     }
     std::cerr << "[FluggegecheimenTests] FAILED suites: " << g_failures << "\n";
