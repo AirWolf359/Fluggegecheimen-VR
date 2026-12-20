@@ -181,6 +181,26 @@ namespace Fluggegecheimen
                lo.z >= supportLo.z + 2.0f && hi.z <= supportHi.z + kAbove;
     }
 
+    bool ObjectClassifier::IsLooseItem(std::uint8_t formType)
+    {
+        switch (static_cast<KnownFormType>(formType)) {
+        case KnownFormType::Weapon:
+        case KnownFormType::Armor:
+        case KnownFormType::Book:
+        case KnownFormType::Scroll:
+        case KnownFormType::Ingredient:
+        case KnownFormType::Misc:
+        case KnownFormType::Apparatus:
+        case KnownFormType::KeyMaster:
+        case KnownFormType::Potion:
+        case KnownFormType::Note:
+        case KnownFormType::SoulGem:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     bool ObjectClassifier::FallsWhole(std::string_view editorId, std::string_view modelPath, const Geom::Vec3& size)
     {
         constexpr float   kMaxLength = 110.0f;
@@ -215,6 +235,11 @@ namespace Fluggegecheimen
         if (desc.formType == static_cast<std::uint8_t>(KnownFormType::Light) && !desc.isLightOnBroken) {
             return { false, Geom::DestructibleKind::None, 0.0f, "LightProtected" };
         }
+        // Placed by a script while playing, such as another mod's effect, or an arrow: leave it to whatever made it.
+        // Things that were dropped or spilled can still be broken.
+        if (desc.isCreatedInGame && !IsLooseItem(desc.formType)) {
+            return { false, Geom::DestructibleKind::None, 0.0f, "CreatedDuringPlay" };
+        }
         if (settings.protectQuestRefs && desc.isQuestObject) {
             return { false, Geom::DestructibleKind::None, 0.0f, "QuestObject" };
         }
@@ -236,11 +261,6 @@ namespace Fluggegecheimen
         const std::string lowEdid = ToLower(desc.editorId);
         const std::string lowModel = ToLower(desc.modelPath);
         const std::string combined = lowEdid + " " + lowModel + " " + ToLower(desc.displayName);
-
-        // Effects another mod places for a moment and removes itself, such as Durability VR's broken shield
-        if (lowModel.rfind("durability\\", 0) == 0 || lowModel.rfind("meshes\\durability\\", 0) == 0) {
-            return { false, Geom::DestructibleKind::None, 0.0f, "OtherModsEffect" };
-        }
 
         if (!overrides.blacklistedModels.empty()) {
             std::string normModel = lowModel;

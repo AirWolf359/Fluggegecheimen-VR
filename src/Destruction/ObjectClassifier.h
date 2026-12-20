@@ -12,6 +12,7 @@ namespace Fluggegecheimen
     // Pure FormType numeric constants matching RE::FormType without pulling Skyrim headers into Core
     enum class KnownFormType : std::uint8_t
     {
+        Scroll = 23,
         Activator = 24,
         Armor = 26,
         Book = 27,
@@ -20,13 +21,18 @@ namespace Fluggegecheimen
         Ingredient = 30,
         Light = 31,
         Misc = 32,
+        Apparatus = 33,
         Static = 34,
         MoveableStatic = 36,
         Tree = 38,
         Flora = 39,
         Furniture = 40,
         Weapon = 41,
+        Ammo = 42,
+        KeyMaster = 45,
         Potion = 46,
+        Note = 48,
+        SoulGem = 52,
         ActorCharacter = 62,
 
         // Things in flight and passing effects. The first group are base objects, the second placed references.
@@ -54,6 +60,7 @@ namespace Fluggegecheimen
         bool          isActor{ false };
         bool          isQuestObject{ false };
         bool          isPersistentRef{ false };
+        bool          isCreatedInGame{ false };  // placed while playing (form ID 0xFF...), by a script or by dropping it
         bool          isScriptedOrLinked{ false };  // has a Papyrus script, linked/activate/enable-parent refs or aliases
         bool          isLoadDoor{ false };
         bool          isDisabled{ false };
@@ -124,6 +131,8 @@ namespace Fluggegecheimen
         [[nodiscard]] static bool IsDecorationBox(const Geom::Vec3& lo, const Geom::Vec3& hi, const Geom::Vec3& supportLo, const Geom::Vec3& supportHi);
 
         // Does an object that lost its support fall in one piece? Cloth and big things break instead. size = its world box.
+        // Something one can carry: a weapon, armor, a book, a potion and so on, but not ammunition
+        [[nodiscard]] static bool IsLooseItem(std::uint8_t formType);
         [[nodiscard]] static bool FallsWhole(std::string_view editorId, std::string_view modelPath, const Geom::Vec3& size);
 
         // A projectile, explosion, hazard or effect: the game owns these and deletes them itself

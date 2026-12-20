@@ -792,13 +792,23 @@ namespace
         d.isQuestObject = true;
         Check(!OC::Classify(d, settings, none).destructible, "Quest objects stay");
 
-        ObjectDescriptor shield{};
-        shield.formType = static_cast<std::uint8_t>(KnownFormType::Static);
-        shield.modelPath = "durability\\ExplodingShield.nif";
-        shield.diagonalExtent = 60.0f;
-        Check(OC::Classify(shield, settings, none).reason == std::string("OtherModsEffect"), "Durability VR's broken shield is left alone");
-        shield.isFalling = true;
-        Check(!OC::Classify(shield, settings, none).destructible, "Also when it would fall");
+        // What a script placed while playing is left alone; what was dropped can still break
+        ObjectDescriptor placed{};
+        placed.formType = static_cast<std::uint8_t>(KnownFormType::Ammo);  // Durability VR's bursting shield is one
+        placed.modelPath = "durability\\ExplodingShield.nif";
+        placed.diagonalExtent = 60.0f;
+        placed.isCreatedInGame = true;
+        Check(OC::Classify(placed, settings, none).reason == std::string("CreatedDuringPlay"), "Placed by a script");
+        placed.isFalling = true;
+        Check(!OC::Classify(placed, settings, none).destructible, "Also when it would fall");
+        placed.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        Check(!OC::Classify(placed, settings, none).destructible, "A static placed by a script");
+        ObjectDescriptor dropped{};
+        dropped.formType = static_cast<std::uint8_t>(KnownFormType::Potion);
+        dropped.modelPath = "Clutter\\Potions\\PotionStaminaLesser.nif";
+        dropped.diagonalExtent = 30.0f;
+        dropped.isCreatedInGame = true;
+        Check(OC::Classify(dropped, settings, none).destructible, "A dropped potion still breaks");
 
         // A flat box, well away from its own origin
         RawMesh box;

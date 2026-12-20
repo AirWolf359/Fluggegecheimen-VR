@@ -262,6 +262,7 @@ namespace Fluggegecheimen
         }
         desc.isLoadDoor = ref->extraList.HasType(RE::ExtraDataType::kTeleport);
         desc.isActor = ref->Is(RE::FormType::ActorCharacter);
+        desc.isCreatedInGame = ref->IsDynamicForm();
 
         if (base) {
             desc.formType = static_cast<std::uint8_t>(base->GetFormType());
