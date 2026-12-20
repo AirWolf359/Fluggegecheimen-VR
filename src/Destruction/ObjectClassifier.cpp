@@ -98,6 +98,26 @@ namespace Fluggegecheimen
         return SignRole::Board;
     }
 
+    bool ObjectClassifier::IsTransientEffect(std::uint8_t formType)
+    {
+        if (formType >= static_cast<std::uint8_t>(KnownFormType::ProjectileMissile) &&
+            formType <= static_cast<std::uint8_t>(KnownFormType::ProjectileBarrier)) {
+            return true;
+        }
+        switch (static_cast<KnownFormType>(formType)) {
+        case KnownFormType::Projectile:
+        case KnownFormType::Hazard:
+        case KnownFormType::EffectShader:
+        case KnownFormType::Explosion:
+        case KnownFormType::Debris:
+        case KnownFormType::ArtObject:
+        case KnownFormType::PlacedHazard:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     ClassificationResult ObjectClassifier::Classify(
         const ObjectDescriptor& desc,
         const Settings&         settings,
@@ -117,6 +137,9 @@ namespace Fluggegecheimen
         }
         if (desc.isActor || desc.formType == static_cast<std::uint8_t>(KnownFormType::ActorCharacter)) {
             return { false, Geom::DestructibleKind::None, 0.0f, "ActorProtected" };
+        }
+        if (IsTransientEffect(desc.refFormType) || IsTransientEffect(desc.formType)) {
+            return { false, Geom::DestructibleKind::None, 0.0f, "ProjectileOrEffect" };
         }
         if (desc.formType == static_cast<std::uint8_t>(KnownFormType::Light)) {
             return { false, Geom::DestructibleKind::None, 0.0f, "LightProtected" };

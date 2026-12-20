@@ -1,5 +1,6 @@
 #include "Config/Config.h"
 #include "Destruction/VRSwingTracker.h"
+#include "Destruction/BreakQueue.h"
 #include "Destruction/ObjectClassifier.h"
 #include "Geometry/BranchSplitter.h"
 #include "Geometry/FracturePlanner.h"
@@ -631,6 +632,77 @@ namespace
         Check(!cfg.GetSettings().signsHangOnPost, "bSignsHangOnPost is read");
         cfg.ResetToDefaults();
     }
+
+    void TestProjectilesAndEffectsNeverBreak()
+    {
+        using Fluggegecheimen::ObjectClassifier;
+        auto& cfg = Fluggegecheimen::Config::GetSingleton();
+        cfg.ResetToDefaults();
+        const auto classify = [&](int refType, int baseType, const char* model) {
+            Fluggegecheimen::ObjectDescriptor d{};
+            d.refFormType = static_cast<std::uint8_t>(refType);
+            d.formType = static_cast<std::uint8_t>(baseType);
+            d.modelPath = model;
+            return ObjectClassifier::Classify(d, cfg.GetSettings(), cfg.GetOverrides());
+        };
+        // The same model as a plain placed object breaks, so only the form type can be what stops it
+        Check(classify(0x3D, 34, "Clutter\\Barrel01.nif").destructible, "A placed barrel breaks");
+        for (int t = 0x3F; t <= 0x46; ++t) {
+            Check(!classify(t, 34, "Clutter\\Barrel01.nif").destructible, "Projectile and hazard references never break");
+        }
+        for (const int t : { 0x32, 0x33, 0x55, 0x57, 0x58, 0x7D }) {
+            Check(!classify(0x3D, t, "Clutter\\Barrel01.nif").destructible, "Projectile and effect base objects never break");
+        }
+        Check(!classify(0x57, 0x57, "Magic\\FireStormAreaEffect.nif").destructible, "A live explosion never breaks");
+        for (const int t : { 24, 28, 32, 34, 36, 38, 39, 40, 0x3D }) {
+            Check(!ObjectClassifier::IsTransientEffect(static_cast<std::uint8_t>(t)), "Ordinary objects are not effects");
+        }
+    }
+
+    void TestBreakQueueSpreadsBursts()
+    {
+        Fluggegecheimen::BreakQueue<int> q;
+        for (int i = 0; i < 5; ++i) {
+            q.Push(i);
+        }
+        std::vector<int> order;
+        const auto frame = [&](int limit) {
+            q.BeginFrame(limit);
+            int n = 0;
+            while (auto job = q.TakeNext()) {
+                Check(q.TryBreak(), "A job that may start may also break");
+                order.push_back(*job);
+                ++n;
+            }
+            return n;
+        };
+        Check(frame(2) == 2, "Two per frame");
+        q.PushFront(99);
+        Check(frame(2) == 2, "Still two per frame");
+        Check(frame(2) == 2 && frame(2) == 0, "The rest follow, then nothing is left");
+        Check(order == std::vector<int>({ 0, 1, 99, 2, 3, 4 }), "In order, with what must go next first");
+
+        // Meshes that arrive late count too
+        q.BeginFrame(2);
+        q.Push(7);
+        Check(q.TryBreak() && q.TryBreak() && !q.TryBreak(), "Late meshes share the same limit");
+        Check(!q.TakeNext() && q.Size() == 1, "A full frame starts nothing more and loses nothing");
+        Check(frame(0) == 1, "The waiting one breaks later");
+
+        for (int i = 0; i < 50; ++i) {
+            q.Push(i);
+        }
+        Check(frame(0) == 50, "0 means no limit");
+
+        auto& cfg = Fluggegecheimen::Config::GetSingleton();
+        cfg.ResetToDefaults();
+        Check(cfg.GetSettings().maxBreaksPerFrame == 2, "Two breaks per frame by default");
+        cfg.LoadFromIniString("[Physics]\niMaxBreaksPerFrame=5\n");
+        Check(cfg.GetSettings().maxBreaksPerFrame == 5, "iMaxBreaksPerFrame is read");
+        cfg.LoadFromIniString("[Physics]\niMaxBreaksPerFrame=-3\n");
+        Check(cfg.GetSettings().maxBreaksPerFrame == 0, "iMaxBreaksPerFrame is clamped");
+        cfg.ResetToDefaults();
+    }
 }
 
 int main()
@@ -646,9 +718,11 @@ int main()
     TestBranchSplitBreaksBushIntoFronds();
     TestVRSwingTracker();
     TestSignRoles();
+    TestProjectilesAndEffectsNeverBreak();
+    TestBreakQueueSpreadsBursts();
 
     if (g_failures == 0) {
-        std::cout << "[FluggegecheimenTests] All 11 unit test suites PASSED.\n";
+        std::cout << "[FluggegecheimenTests] All 13 unit test suites PASSED.\n";
         return 0;
     }
     std::cerr << "[FluggegecheimenTests] FAILED suites: " << g_failures << "\n";

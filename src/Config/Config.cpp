@@ -117,6 +117,7 @@ namespace Fluggegecheimen
 
             s.maxActiveShards = std::clamp(s.maxActiveShards, 8, 512);
             s.maxShardsPerBreak = std::clamp(s.maxShardsPerBreak, 2, 32);
+            s.maxBreaksPerFrame = std::clamp(s.maxBreaksPerFrame, 0, 64);
             s.shardLifetimeSec = std::clamp(s.shardLifetimeSec, 0.0f, 600.0f);
             s.shardMassScale = std::clamp(s.shardMassScale, 0.1f, 10.0f);
             s.impulseMultiplier = std::clamp(s.impulseMultiplier, 0.1f, 5.0f);
@@ -284,6 +285,7 @@ namespace Fluggegecheimen
 
                 else if (key == "imaxactiveshards") parsed.maxActiveShards = ParseInt(val, parsed.maxActiveShards);
                 else if (key == "imaxshardsperbreak") parsed.maxShardsPerBreak = ParseInt(val, parsed.maxShardsPerBreak);
+                else if (key == "imaxbreaksperframe") parsed.maxBreaksPerFrame = ParseInt(val, parsed.maxBreaksPerFrame);
                 else if (key == "fshardlifetimesec") parsed.shardLifetimeSec = ParseFloat(val, parsed.shardLifetimeSec);
                 else if (key == "fshardmassscale") parsed.shardMassScale = ParseFloat(val, parsed.shardMassScale);
                 else if (key == "fimpulsemultiplier") parsed.impulseMultiplier = ParseFloat(val, parsed.impulseMultiplier);
@@ -372,6 +374,7 @@ namespace Fluggegecheimen
             else if (key == "fvrweaponlengthscale") parsed.vrWeaponLengthScale = ParseFloat(val, parsed.vrWeaponLengthScale);
             else if (key == "iminshards") parsed.minShards = ParseInt(val, parsed.minShards);
             else if (key == "imaxshards") parsed.maxShards = ParseInt(val, parsed.maxShards);
+            else if (key == "imaxbreaksperframe") parsed.maxBreaksPerFrame = ParseInt(val, parsed.maxBreaksPerFrame);
             else if (key == "fhealthmultiplier") parsed.healthMultiplier = ParseFloat(val, parsed.healthMultiplier);
             else if (key == "ilanguage") parsed.language = ParseInt(val, parsed.language);
             else if (key == "bdestroytrees") parsed.destroyTrees = ParseBool(val, parsed.destroyTrees);
@@ -575,6 +578,7 @@ namespace Fluggegecheimen
             << "[Physics]\n"
             << "iMaxActiveShards=" << s.maxActiveShards << "\n"
             << "iMaxShardsPerBreak=" << s.maxShardsPerBreak << "\n"
+            << "iMaxBreaksPerFrame=" << s.maxBreaksPerFrame << "\n"
             << "fShardLifetimeSec=" << s.shardLifetimeSec << "\n"
             << "fShardMassScale=" << s.shardMassScale << "\n"
             << "fImpulseMultiplier=" << s.impulseMultiplier << "\n"

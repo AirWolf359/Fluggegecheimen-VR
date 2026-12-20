@@ -901,8 +901,10 @@ namespace Fluggegecheimen
             }
             const auto& rt = proj->GetProjectileRuntimeData();
             bool byPlayer = false;
-            if (rt.actorCause && rt.actorCause->actor.get() && rt.actorCause->actor.get()->IsPlayerRef()) {
-                byPlayer = true;
+            if (rt.actorCause) {
+                if (const auto shooter = rt.actorCause->actor.get()) {
+                    byPlayer = shooter->IsPlayerRef();
+                }
             }
             if (playerOnly && !byPlayer) {
                 return;
@@ -918,19 +920,20 @@ namespace Fluggegecheimen
             currentFrame[tp.id] = tp;
         };
         if (auto* mgr = RE::Projectile::Manager::GetSingleton()) {
-            std::vector<RE::Projectile*> live;
+            // Counted pointers: the game can delete a projectile as soon as the lock is gone
+            std::vector<RE::NiPointer<RE::Projectile>> live;
             {
                 RE::BSSpinLockGuard lock(mgr->projectileLock);
                 for (auto* list : { &mgr->limited, &mgr->unlimited }) {
                     for (auto& handle : *list) {
                         if (auto ptr = handle.get()) {
-                            live.push_back(ptr.get());
+                            live.emplace_back(ptr.get());
                         }
                     }
                 }
             }
-            for (auto* proj : live) {
-                trackProjectile(proj);
+            for (const auto& proj : live) {
+                trackProjectile(proj.get());
             }
         }
 
@@ -940,15 +943,16 @@ namespace Fluggegecheimen
             explosionScanAccumulator_ = 0.0f;
             // Collected first: breaking objects (loot drops, Disable) must not run while a cell's
             // reference list is being walked.
-            std::vector<RE::TESObjectREFR*> explosions;
+            std::vector<RE::NiPointer<RE::TESObjectREFR>> explosions;
             tes->ForEachReferenceInRange(player, 2500.0f, [&](RE::TESObjectREFR* ref) {
                 if (ref && ref->GetFormType() == RE::FormType::Explosion && ref->Is3DLoaded() &&
                     seenExplosions_.insert(ref->GetFormID()).second) {
-                    explosions.push_back(ref);
+                    explosions.emplace_back(ref);
                 }
                 return RE::BSContainer::ForEachResult::kContinue;
             });
-            for (auto* ref : explosions) {
+            for (const auto& explosionRef : explosions) {
+                auto* ref = explosionRef.get();
                 bool byPlayer = false;
                 if (auto* expl = ref->As<RE::Explosion>()) {
                     if (auto owner = expl->GetExplosionRuntimeData().actorOwner.get()) {
@@ -959,19 +963,19 @@ namespace Fluggegecheimen
                     continue;
                 }
                 const Geom::Vec3 center = ToGeom(ref->GetPosition());
-                std::vector<RE::TESObjectREFR*> victims;
+                std::vector<RE::NiPointer<RE::TESObjectREFR>> victims;
                 tes->ForEachReferenceInRange(ref, 450.0f, [&](RE::TESObjectREFR* nearRef) {
                     if (nearRef && nearRef != ref && !nearRef->Is(RE::FormType::ActorCharacter)) {
-                        victims.push_back(nearRef);
+                        victims.emplace_back(nearRef);
                     }
                     return RE::BSContainer::ForEachResult::kContinue;
                 });
-                for (auto* nearRef : victims) {
+                for (const auto& nearRef : victims) {
                     const Geom::Vec3 pos = ToGeom(nearRef->GetPosition());
                     const float dist = (pos - center).Length();
                     if (dist <= 450.0f) {
                         ImpactEvent ev{};
-                        ev.targetRef = nearRef;
+                        ev.targetRef = nearRef.get();
                         ev.hitPointWorld = pos;
                         ev.hitDirWorld = (pos - center).Normalized({ 0.0f, 0.0f, 1.0f });
                         ev.damage = 75.0f * (1.0f - (dist / 500.0f));

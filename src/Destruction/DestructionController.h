@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Config/Config.h"
+#include "Destruction/BreakQueue.h"
 #include "Destruction/HitDetector.h"
 #include "Destruction/ObjectClassifier.h"
 #include "Geometry/FracturePlanner.h"
@@ -112,7 +113,13 @@ namespace Fluggegecheimen
             const Geom::Vec3&      hitDirWorld,
             float                  impactScale,
             bool                   flakeOnly = false,
-            bool                   rockFullShatter = false);
+            bool                   rockFullShatter = false,
+            bool                   breakNext = false);  // ahead of everything already waiting
+
+        // Reads the object's mesh and breaks it, now or when the mesh arrives
+        void StartFracture(PendingRefDestruction job);
+        void StartQueuedFractures();
+        void ForgetPendingJob(RE::FormID refFormID);
 
         void ExecuteFractureWithMesh(
             const PendingRefDestruction& job,
@@ -173,7 +180,10 @@ namespace Fluggegecheimen
 
         mutable std::mutex mutex_;
         std::unordered_map<RE::FormID, RefHealthState> healthMap_;
+        // Every object that is about to break, from the moment it is queued until its pieces spawn
         std::unordered_map<std::uint64_t, PendingRefDestruction> asyncPendingJobs_;
+        BreakQueue<PendingRefDestruction>                        breakQueue_;
+        bool                                                     loggedBacklog_{ false };
 
         // Rocks being chipped away: current carved mesh (source frame, already scaled) per reference
         struct CarvedRock

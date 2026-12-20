@@ -4,8 +4,18 @@ Modified version of Fluggegecheimen 1.3.0 (GPL-3.0-or-later, by Alhimik), ported
 Version 1.3.4 was released without source in the material used here, so its changes are not included.
 
 **Status:** test build, not an official release. test1 ran in the game for about 17 minutes without a crash; test2 for
-about 9 minutes; test3 was tried indoors and its pieces are visible in Dragonsreach. The test4 changes below are not
-tested in the game yet. Try it on a spare save first.
+about 9 minutes; test3 was tried indoors and its pieces are visible in Dragonsreach. test4 was played by two
+people and mostly did what it should, but the game froze once in a large fight; the cause is not known. The test5 changes
+below are not tested in the game yet. Try it on a spare save first.
+
+## Changes in test5
+
+- Flying arrows, explosions, hazards and spell effects no longer count as breakable. test4 broke an arrow in flight. The
+  `Impact` log line now shows the type of what was hit as `type=reference/base` (hexadecimal form types).
+- When many objects break at once, two break per frame and the others follow in the next frames
+  (`iMaxBreaksPerFrame` under `[Physics]`, 0 = no limit). The log says `many objects broke at once` when some have to wait.
+  Pieces that break again into smaller ones are not limited.
+- Projectiles and explosions can no longer be deleted by the game while the mod is reading them.
 
 ## Changes in test4
 
