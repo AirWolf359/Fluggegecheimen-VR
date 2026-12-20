@@ -227,7 +227,7 @@ namespace Fluggegecheimen::Physics
                  std::max(desc.halfExtentsSkyrim.z * heScale, minHalf) };
     }
 
-    bool HavokBridge::CastSolid(RE::bhkWorld* bhkWorld, const Geom::Vec3& from, const Geom::Vec3& to, SolidHit& outHit)
+    bool HavokBridge::CastSolid(RE::bhkWorld* bhkWorld, const Geom::Vec3& from, const Geom::Vec3& to, RE::FormID ignoreRef, SolidHit& outHit)
     {
         auto*       hkWorld = bhkWorld ? bhkWorld->GetWorld1() : nullptr;
         const float length = (to - from).Length();
@@ -238,7 +238,9 @@ namespace Fluggegecheimen::Physics
         const Geom::Vec3      dir = (to - from) / length;
         Geom::Vec3            start = from;
         RE::BSReadLockGuard   lock(bhkWorld->worldLock);
-        for (int i = 0; i < 4; ++i) {
+        // Each turn passes one loose object, so the limit must be higher than a crowded pile
+        constexpr int kMaxPassed = 16;
+        for (int i = 0; i < kMaxPassed; ++i) {
             RE::hkpWorldRayCastInput input{};
             input.from = RE::hkVector4(start.x * scale, start.y * scale, start.z * scale, 0.0f);
             input.to = RE::hkVector4(to.x * scale, to.y * scale, to.z * scale, 0.0f);
@@ -255,7 +257,15 @@ namespace Fluggegecheimen::Physics
             const auto*      body = output.rootCollidable->broadPhaseHandle.type == 1 ? output.rootCollidable->GetOwner<RE::hkpRigidBody>() : nullptr;
             const bool       solid = layer == RE::COL_LAYER::kStatic || layer == RE::COL_LAYER::kTerrain || layer == RE::COL_LAYER::kGround ||
                                (body && body->motion.type == RE::hkpMotion::MotionType::kFixed);
-            if (solid) {
+            // Pieces start inside the object they come from: a chipped rock keeps its collision
+            const auto IsIgnored = [&] {
+                if (ignoreRef == 0 || !body || !body->userData) {
+                    return false;  // no userData: one of our own pieces
+                }
+                const auto* ref = RE::TESHavokUtilities::FindCollidableRef(*output.rootCollidable);
+                return ref && ref->GetFormID() == ignoreRef;
+            };
+            if (solid && !IsIgnored()) {
                 alignas(16) float n[4]{};
                 _mm_store_ps(n, output.normal.quad);
                 outHit.point = point;
@@ -270,13 +280,13 @@ namespace Fluggegecheimen::Physics
         return false;
     }
 
-    float HavokBridge::LiftOutOfFloor(RE::bhkWorld* bhkWorld, BodySpawnDesc& desc, float topZ)
+    float HavokBridge::LiftOutOfFloor(RE::bhkWorld* bhkWorld, BodySpawnDesc& desc, float topZ, RE::FormID ignoreRef)
     {
         const auto&      r = desc.worldRotSkyrim.entry;
         const float      reach = Geom::BoxReachDown({ r[2][0], r[2][1], r[2][2] }, ColliderHalfExtents(desc));
         const Geom::Vec3 pos = desc.worldPosSkyrim;
         SolidHit         hit{};
-        if (!CastSolid(bhkWorld, { pos.x, pos.y, std::clamp(topZ, pos.z, pos.z + 80.0f) }, { pos.x, pos.y, pos.z - reach - 0.5f }, hit) ||
+        if (!CastSolid(bhkWorld, { pos.x, pos.y, std::clamp(topZ, pos.z, pos.z + 80.0f) }, { pos.x, pos.y, pos.z - reach - 0.5f }, ignoreRef, hit) ||
             std::abs(hit.normal.z) < 0.5f) {
             return 0.0f;  // nothing there, or a wall
         }

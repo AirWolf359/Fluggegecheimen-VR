@@ -44,7 +44,7 @@ namespace Fluggegecheimen::Physics
             return;  // resting: costs nothing
         }
         SolidHit hit{};
-        if (!HavokBridge::CastSolid(world, s.guardPos, pos, hit)) {
+        if (!HavokBridge::CastSolid(world, s.guardPos, pos, s.sourceRefFormID, hit)) {
             s.guardPos = pos;
             return;
         }

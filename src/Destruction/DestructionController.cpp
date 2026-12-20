@@ -1086,7 +1086,7 @@ namespace Fluggegecheimen
             bdesc.systemGroup = isStaticPiece ? 0 : breakSystemGroup;
             const bool landsOnFloors = !isStaticPiece && !pshard.visualOnly && !pshard.sinkThrough;
             if (landsOnFloors && sourceGone) {
-                if (const float lift = Physics::HavokBridge::LiftOutOfFloor(bhkWorld, bdesc, topZ); lift > 0.0f) {
+                if (const float lift = Physics::HavokBridge::LiftOutOfFloor(bhkWorld, bdesc, topZ, sourceRefFormID); lift > 0.0f) {
                     ++liftedCount;
                     maxLift = std::max(maxLift, lift);
                     shardWorldPos = bdesc.worldPosSkyrim;

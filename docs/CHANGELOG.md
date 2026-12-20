@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0 VR test6 (modified version)
+Floor and room fixes made by another modlist developer (name to be added):
+- Pieces no longer fall through floors indoors: they start on the floor instead of in it, are checked continuously
+  against fixed surfaces, and are put back if they still get through.
+- Indoors, pieces of objects that belong to no room are attached to the room they are in, so they are drawn.
+- The debris collision layer is checked against the game's own collision table before it is used.
+- Pieces are never dropped as "unloaded" while the player is in their cell.
+
+Added while merging:
+- Rock flakes are not put back into the rock they came from.
+- The floor is found under piles of up to 15 loose objects (was 3).
+
 ## 1.3.0 VR test5 (modified version)
 - Arrows in flight, explosions, hazards and spell effects can no longer be broken.
 - At most `iMaxBreaksPerFrame` objects (2) break in one frame; the rest follow in the next frames.

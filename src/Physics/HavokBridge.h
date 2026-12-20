@@ -76,10 +76,10 @@ namespace Fluggegecheimen::Physics
     public:
         // Half the size of the collision box a piece really gets (smaller than the piece itself)
         static Geom::Vec3        ColliderHalfExtents(const BodySpawnDesc& desc);
-        // First floor, wall or other fixed surface between two points; loose objects and actors are passed
-        static bool              CastSolid(RE::bhkWorld* bhkWorld, const Geom::Vec3& from, const Geom::Vec3& to, SolidHit& outHit);
+        // First floor, wall or other fixed surface between two points; loose objects, actors and the object ignoreRef are passed
+        static bool              CastSolid(RE::bhkWorld* bhkWorld, const Geom::Vec3& from, const Geom::Vec3& to, RE::FormID ignoreRef, SolidHit& outHit);
         // Raises a new piece out of the floor. topZ = highest point of the break: the search starts there. Returns the lift.
-        static float             LiftOutOfFloor(RE::bhkWorld* bhkWorld, BodySpawnDesc& desc, float topZ);
+        static float             LiftOutOfFloor(RE::bhkWorld* bhkWorld, BodySpawnDesc& desc, float topZ, RE::FormID ignoreRef);
         static Geom::Vec3        GetBodyPosition(RE::bhkWorld* bhkWorld, const RE::hkpRigidBody* rb);
         // Puts a body somewhere else, at rest. False: Havok was busy; the body leaves the world by itself soon, call again then.
         static bool              MoveBody(RE::bhkWorld* bhkWorld, RE::hkpRigidBody* rb, const Geom::Vec3& posSkyrim);
