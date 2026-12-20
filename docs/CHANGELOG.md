@@ -1,7 +1,7 @@
 # Changelog
 
 ## 1.3.0 VR test6 (modified version)
-Floor and room fixes made by another modlist developer (name to be added):
+Floor and room fixes made by H☬SE:
 - Pieces no longer fall through floors indoors: they start on the floor instead of in it, are checked continuously
   against fixed surfaces, and are put back if they still get through.
 - Indoors, pieces of objects that belong to no room are attached to the room they are in, so they are drawn.
@@ -21,6 +21,7 @@ Added while merging:
 - Combines 1.3.0-vr2 below (which was based on test1) with the test2 and test3 fixes. See `VR_PORT.md`.
 
 ## 1.3.0-vr2 (modified version, 2026-12-19)
+Made by H☬SE.
 - Signs on a breakable post no longer break on their own; they break together with the post (`bSignsHangOnPost`).
 - Braziers and lanterns never break (rule in `Fluggegecheimen_overrides.json`).
 

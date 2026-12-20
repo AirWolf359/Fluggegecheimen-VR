@@ -11,7 +11,7 @@ tested in the game yet. Try it on a spare save first.
 
 ## Changes in test6
 
-Fixes by another modlist developer (name to be added) for pieces that vanish or fall through the floor indoors:
+Fixes by H☬SE for pieces that vanish or fall through the floor indoors:
 
 - Pieces start on the floor instead of in it, and are put back if they pass through a floor or wall.
 - Pieces of objects that belong to no room are attached to the room they are in, so the game draws them.
@@ -32,7 +32,7 @@ Moving pieces now cost a little more; if big fights get slower, lower `iMaxActiv
 
 ## Changes in test4
 
-test3 combined with "1.3.0-vr2", made by another modlist developer on top of test1:
+test3 combined with "1.3.0-vr2", made by H☬SE on top of test1:
 
 - A sign on a breakable post only wobbles when hit, and breaks when its post does (`bSignsHangOnPost`, on by default).
   The log says `Sign held by its post` and names the post. Any tall, thin breakable object touching a sign counts as one.
