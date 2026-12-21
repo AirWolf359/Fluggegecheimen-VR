@@ -1,6 +1,7 @@
 #include <limits>
 #include <unordered_set>
 #include "Destruction/DestructionController.h"
+#include "Debug/FreezeWatch.h"
 #include "Destruction/BreakHighlighter.h"
 #include "Geometry/FloorGuard.h"
 
@@ -25,6 +26,32 @@ namespace Fluggegecheimen
     {
         bool IsDecorationOn(RE::TESObjectREFR* decoration, RE::TESObjectREFR* support);
         LightRole GetLightRole(RE::TESObjectREFR* r);
+        bool LightWorldBox(RE::TESObjectREFR* r, Geom::Vec3& lo, Geom::Vec3& hi);
+        bool HasRecordBounds(RE::TESObjectREFR* r);
+        bool IsOverFootprint(RE::TESObjectREFR* support, const Geom::Vec3& worldPoint);
+        bool HasOtherSupport(RE::TESObjectREFR* light, const Geom::Vec3& lo, const Geom::Vec3& hi, Attachment how, RE::FormID brokenID,
+                             float reachDown, RE::FormID* outHolder = nullptr);
+
+        bool FallsWhole(RE::TESObjectREFR* r)
+        {
+            Geom::Vec3  lo, hi;
+            auto*       base = r->GetBaseObject();
+            const auto* model = base ? base->As<RE::TESModel>() : nullptr;
+            if (!model || !LightWorldBox(r, lo, hi)) {
+                return false;
+            }
+            // Its copy cannot be opened, so a container with something in it breaks and spills
+            if (base->Is(RE::FormType::Container)) {
+                for (const auto& [item, data] : r->GetInventory()) {
+                    if (item && data.first > 0 && !item->Is(RE::FormType::LeveledItem)) {
+                        return false;
+                    }
+                }
+            }
+            const char* edid = base->GetFormEditorID();
+            const char* path = model->GetModel();
+            return ObjectClassifier::FallsWhole(edid ? edid : "", path ? path : "", hi - lo);
+        }
 
         Geom::Vec3 ToGeom(const RE::NiPoint3& p) noexcept
         {
@@ -235,6 +262,7 @@ namespace Fluggegecheimen
         }
         desc.isLoadDoor = ref->extraList.HasType(RE::ExtraDataType::kTeleport);
         desc.isActor = ref->Is(RE::FormType::ActorCharacter);
+        desc.isCreatedInGame = ref->IsDynamicForm();
 
         if (base) {
             desc.formType = static_cast<std::uint8_t>(base->GetFormType());
@@ -536,7 +564,8 @@ namespace Fluggegecheimen
         float                  impactScale,
         bool                   flakeOnly,
         bool                   rockFullShatter,
-        bool                   breakNext)
+        bool                   breakNext,
+        bool                   fallWhole)
     {
         auto* obj3D = ref->Get3D();
         auto* base = ref->GetBaseObject();
@@ -576,10 +605,39 @@ namespace Fluggegecheimen
         }
         if (breakNext) {
             job.mustGo = true;
+            job.fallWhole = fallWhole;
             breakQueue_.PushFront(std::move(job));
         } else {
             breakQueue_.Push(std::move(job));
         }
+    }
+
+    char DestructionController::LoseSupport(RE::TESObjectREFR* ref, RE::FormID supportID, bool isLight, bool isDecoration, bool fallsWhole)
+    {
+        auto  desc = BuildDescriptor(ref);
+        desc.isDecorationOnBroken = isDecoration;
+        desc.isLightOnBroken = isLight;
+        const auto settings = Config::GetSingleton().GetSettings();
+        const auto overrides = Config::GetSingleton().GetOverrides();
+        auto       cls = ObjectClassifier::Classify(desc, settings, overrides);
+        if (fallsWhole && !cls.destructible && isDecoration) {
+            // Too small, or of a kind that is not to be broken: falling is not breaking. Quest, scripted and blacklisted ones still stay.
+            desc.isFalling = true;
+            cls = ObjectClassifier::Classify(desc, settings, overrides);
+        }
+        spdlog::info("DestructionController: 0x{:08X} on broken 0x{:08X} {}{} model='{}'.", ref->GetFormID(), supportID,
+                     cls.destructible ? (fallsWhole ? "falls" : "breaks") : "stays although what it stood on broke: reason=",
+                     cls.destructible ? "" : cls.reason, desc.modelPath);
+        if (!cls.destructible) {
+            return 's';
+        }
+        auto kind = cls.kind;
+        if (fallsWhole && (kind == Geom::DestructibleKind::Tree || kind == Geom::DestructibleKind::Rock)) {
+            kind = Geom::DestructibleKind::GenericProp;  // hit again on the floor, it must not leave a stump or a fixed core
+        }
+        const auto& p = ref->GetPosition();
+        BeginFractureRef(ref, kind, Geom::Vec3{ p.x, p.y, p.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false, true, fallsWhole);
+        return fallsWhole ? 'f' : 'b';
     }
 
     void DestructionController::ForgetPendingJob(RE::FormID refFormID)
@@ -591,6 +649,9 @@ namespace Fluggegecheimen
     void DestructionController::StartQueuedFractures()
     {
         while (auto job = breakQueue_.TakeNext()) {
+            if (job->fallWhole) {
+                breakQueue_.StartedCheap();
+            }
             StartFracture(std::move(*job));
         }
         const bool backlog = breakQueue_.Size() > 0;
@@ -627,7 +688,7 @@ namespace Fluggegecheimen
             dummyAlphas,
             [this, job](std::uint64_t, bool ok, Geom::RawMesh asyncMesh) {
                 if (ok) {
-                    if (breakQueue_.TryBreak()) {
+                    if (breakQueue_.TryBreak(job.fallWhole)) {
                         ExecuteFractureWithMesh(job, asyncMesh);
                     } else {
                         breakQueue_.PushFront(job);  // next frame; the mesh is in the cache now
@@ -647,7 +708,7 @@ namespace Fluggegecheimen
             });
 
         if (sync) {
-            if (breakQueue_.TryBreak()) {
+            if (breakQueue_.TryBreak(job.fallWhole)) {
                 ExecuteFractureWithMesh(job, syncMesh);
             } else {
                 breakQueue_.PushFront(std::move(job));
@@ -816,7 +877,12 @@ namespace Fluggegecheimen
             carvedRocks_.erase(job.refFormID);
         }
 
-        auto planned = Geom::FracturePlanner::PlanFracture(scaledMesh, fparams);
+        std::vector<Geom::PlannedShard> planned;
+        if (!job.fallWhole) {
+            planned = Geom::FracturePlanner::PlanFracture(scaledMesh, fparams);
+        } else if (!scaledMesh.IsEmpty()) {
+            planned.push_back(Geom::FracturePlanner::PlanWhole(scaledMesh, fparams));
+        }
         if (planned.empty()) {
             spdlog::warn("DestructionController: no pieces could be cut from ref=0x{:08X} (kind={}, tris={}).",
                          job.refFormID, static_cast<int>(job.kind), scaledMesh.TotalTriangles());
@@ -828,11 +894,15 @@ namespace Fluggegecheimen
 
         const Geom::Vec3 worldCenter = TransformPoint(job.refWorldTransform, {});
 
-        if (settings.spillContainerContents && job.kind == Geom::DestructibleKind::Container) {
+        // By its record: an urn is a container too, but counts as pottery
+        if (settings.spillContainerContents && !job.fallWhole &&
+            (job.kind == Geom::DestructibleKind::Container || (ref->GetBaseObject() && ref->GetBaseObject()->Is(RE::FormType::Container)))) {
             SpillContainerLoot(ref, worldCenter);
         }
-        SpawnCategoryLoot(ref, job.kind, Geom::ShardRole::Trunk, worldCenter);
-        if (settings.playEffectsAndSounds) {
+        if (!job.fallWhole) {
+            SpawnCategoryLoot(ref, job.kind, Geom::ShardRole::Trunk, worldCenter);
+        }
+        if (settings.playEffectsAndSounds && !job.fallWhole) {
             PlayBreakSoundAndEffects(ref, job.kind, worldCenter);
         }
 
@@ -840,12 +910,12 @@ namespace Fluggegecheimen
         std::vector<RE::TESObjectREFR*> looseOnTop, staticsOnTop;
         const auto* baseModel = ref->GetBaseObject() ? ref->GetBaseObject()->As<RE::TESModel>() : nullptr;
         const char* modelPath = baseModel ? baseModel->GetModel() : nullptr;
-        if ((settings.dropSupportedItems || settings.breakSupportedStatics) &&
+        if ((settings.dropSupportedItems || settings.breakSupportedStatics || settings.supportedObjectsFall) &&
             ObjectClassifier::CanSupportObjects(job.kind, modelPath ? modelPath : "")) {
             CollectSupported(ref, looseOnTop, staticsOnTop);
         }
         std::vector<RE::TESObjectREFR*> hangingSigns;
-        if (settings.signsHangOnPost) {
+        if (settings.signsHangOnPost && !job.fallWhole) {
             hangingSigns = CollectHangingSigns(ref);
             std::erase_if(staticsOnTop, [&](auto* st) { return std::find(hangingSigns.begin(), hangingSigns.end(), st) != hangingSigns.end(); });
         }
@@ -870,6 +940,16 @@ namespace Fluggegecheimen
                 decorations.insert(st->GetFormID());
             }
         }
+        std::unordered_set<RE::FormID> fallWhole;
+        if (settings.supportedObjectsFall) {
+            for (auto* list : { &staticsOnTop, &heldLights }) {
+                for (auto* r : *list) {
+                    if (FallsWhole(r)) {
+                        fallWhole.insert(r->GetFormID());
+                    }
+                }
+            }
+        }
 
         // Critical physics sequence: remove intact object's collision & hide BEFORE spawning shard rigid bodies!
         RE::NiNode* parentNode = ResolveAttachParent(cell, ref->Get3D());
@@ -885,17 +965,12 @@ namespace Fluggegecheimen
                 it->SetMotionType(RE::hkpMotion::MotionType::kDynamic, true);
             }
         }
-        if (settings.breakSupportedStatics) {
-            for (auto* st : staticsOnTop) {
-                const auto cls = ClassifyReference(st, nullptr, decorations.contains(st->GetFormID()));
-                if (!cls.destructible) {
-                    const auto* stModel = st->GetBaseObject()->As<RE::TESModel>();
-                    spdlog::info("DestructionController: ref=0x{:08X} stays although what it stood on broke: reason={} model='{}'.",
-                                 st->GetFormID(), cls.reason, stModel && stModel->GetModel() ? stModel->GetModel() : "");
-                } else {
-                    const auto& sp = st->GetPosition();
-                    BeginFractureRef(st, cls.kind, Geom::Vec3{ sp.x, sp.y, sp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false, true);
-                }
+        int fell = 0, broke = 0, stayed = 0;
+        const auto count = [&](char what) { ++(what == 'f' ? fell : what == 'b' ? broke : stayed); };
+        for (auto* st : staticsOnTop) {
+            const bool falls = fallWhole.contains(st->GetFormID());
+            if (falls || settings.breakSupportedStatics) {
+                count(LoseSupport(st, job.refFormID, false, decorations.contains(st->GetFormID()), falls));
             }
         }
         for (auto* sign : hangingSigns) {
@@ -919,14 +994,7 @@ namespace Fluggegecheimen
                 light->SetMotionType(RE::hkpMotion::MotionType::kDynamic, true);  // a torch to pick up: it drops
                 continue;
             }
-            const auto  cls = ClassifyReference(light, nullptr, true, true);
-            const auto* lightModel = light->GetBaseObject()->As<RE::TESModel>();
-            spdlog::info("DestructionController: light 0x{:08X} on broken 0x{:08X} {} model='{}'.", light->GetFormID(), job.refFormID,
-                         cls.destructible ? "breaks with it" : cls.reason, lightModel && lightModel->GetModel() ? lightModel->GetModel() : "");
-            if (cls.destructible) {
-                const auto& lp = light->GetPosition();
-                BeginFractureRef(light, cls.kind, Geom::Vec3{ lp.x, lp.y, lp.z }, Geom::Vec3{ 0.0f, 0.0f, -1.0f }, 0.5f, false, false, true);
-            }
+            count(LoseSupport(light, job.refFormID, true, true, fallWhole.contains(light->GetFormID())));
         }
         for (auto* flame : flames) {
             RemoveQuietly(flame);
@@ -936,6 +1004,9 @@ namespace Fluggegecheimen
         }
         if (!looseOnTop.empty() || !staticsOnTop.empty()) {
             spdlog::info("DestructionController: ref=0x{:08X} supported {} loose items, {} statics.", job.refFormID, looseOnTop.size(), staticsOnTop.size());
+        }
+        if (fell + broke + stayed > 0) {
+            spdlog::info("DestructionController: of what ref=0x{:08X} held, {} fall whole, {} break, {} stay.", job.refFormID, fell, broke, stayed);
         }
 
         bool hasStump = false;
@@ -957,7 +1028,8 @@ namespace Fluggegecheimen
         const float stumpCutZ = hasStump ? fparams.hitPointLocal.z : 0.0f;
 
         spdlog::info(
-            "DestructionController: fractured ref=0x{:08X} (kind={}, planned={}, spawned={}, stump={}, parent={} '{}').",
+            "DestructionController: {} ref=0x{:08X} (kind={}, planned={}, spawned={}, stump={}, parent={} '{}').",
+            job.fallWhole ? "dropped" : "fractured",
             job.refFormID,
             static_cast<int>(job.kind),
             planned.size(),
@@ -1008,12 +1080,13 @@ namespace Fluggegecheimen
         const RE::NiTransform invTf = worldTransform.Invert();
         const RE::NiMatrix3 invRot = worldTransform.rotate.Transpose();
         const bool wasCoreChunk = (role == Geom::ShardRole::CoreChunk);
+        const bool wasWhole = (role == Geom::ShardRole::Whole);  // breaks like the object it is, not like a piece
 
         Geom::FractureParams fparams{};
         fparams.kind = kind;
         fparams.hitPointLocal = ToGeom(invTf * ToNi(hitPointWorld));
         fparams.hitDirLocal = ToGeom(invRot * ToNi(hitDirWorld)).Normalized({ 1.0f, 0.0f, 0.0f });
-        fparams.shardCount = wasCoreChunk ? std::max(settings.minShards, 3) : settings.subBreakShards;
+        fparams.shardCount = wasCoreChunk ? std::max(settings.minShards, 3) : wasWhole ? std::clamp(settings.minShards, 3, 8) : settings.subBreakShards;
         fparams.maxShardsPerBreak = settings.maxShardsPerBreak;
         fparams.subBreakShards = settings.subBreakShards;
         fparams.cutJitter = settings.cutJitter;
@@ -1028,7 +1101,7 @@ namespace Fluggegecheimen
         fparams.branchBreak = settings.branchBreak;
         fparams.maxBranchPieces = settings.maxBranchPieces;
         fparams.treeBranchShare = settings.treeBranchShare;
-        fparams.recursionDepth = wasCoreChunk ? 0 : (recursionDepth + 1);
+        fparams.recursionDepth = wasCoreChunk || wasWhole ? 0 : (recursionDepth + 1);
         fparams.seed = shardId ^ static_cast<std::uint64_t>(recursionDepth + chipCount + 17);
 
         auto planned = Geom::FracturePlanner::PlanFracture(sourceMesh, fparams);
@@ -1121,7 +1194,8 @@ namespace Fluggegecheimen
                 pshard.mesh,
                 true,
                 // The carved rock stands in for the whole original: never drop part of it
-                pshard.visualOnly ? (1 << 22) : settings.maxShardTriangles);
+                // and an object that falls whole must not lose parts either
+                pshard.visualOnly || pshard.role == Geom::ShardRole::Whole ? (1 << 22) : settings.maxShardTriangles);
             if (!visual.node) {
                 continue;
             }
@@ -1159,6 +1233,7 @@ namespace Fluggegecheimen
             bdesc.systemGroup = isStaticPiece ? 0 : breakSystemGroup;
             const bool landsOnFloors = !isStaticPiece && !pshard.visualOnly && !pshard.sinkThrough;
             bdesc.continuous = sourceGone;
+            bdesc.fullSize = pshard.role == Geom::ShardRole::Whole;
             if (landsOnFloors && sourceGone) {
                 Physics::SolidHit floorHit{};
                 if (const float lift = Physics::HavokBridge::LiftOutOfFloor(bhkWorld, bdesc, floorSearchTop, sourceRefFormID, floorHit); lift > 0.0f) {
@@ -1207,7 +1282,7 @@ namespace Fluggegecheimen
             active.kind = kind;
             active.role = pshard.role;
             if (!isSubSplit) {
-                active.recursionDepth = (pshard.role == Geom::ShardRole::Trunk || pshard.role == Geom::ShardRole::CoreChunk) ? 0 : 1;
+                active.recursionDepth = (pshard.role == Geom::ShardRole::Trunk || pshard.role == Geom::ShardRole::CoreChunk || pshard.role == Geom::ShardRole::Whole) ? 0 : 1;
                 active.chipCount = 0;
             } else if (wasCoreChunk && pshard.role == Geom::ShardRole::CoreChunk) {
                 active.recursionDepth = 0;
@@ -1238,10 +1313,11 @@ namespace Fluggegecheimen
             } else {
                 active.remainingHealth = 18.0f;
             }
-            active.maxLifetimeSec = isStaticPiece ? 0.0f : (pshard.sinkThrough ? 3.0f : settings.shardLifetimeSec);
+            const bool whole = pshard.role == Geom::ShardRole::Whole;
+            active.maxLifetimeSec = isStaticPiece ? 0.0f : pshard.sinkThrough ? 3.0f : whole ? settings.fallenObjectLifetimeSec : settings.shardLifetimeSec;
             active.siblingCollideAfterSec = (bdesc.systemGroup != 0 && settings.shardSelfCollideDelay > 0.0f) ? settings.shardSelfCollideDelay : 0.0f;
 
-            Physics::ShardManager::GetSingleton().SpawnShard(std::move(active), settings.maxActiveShards);
+            Physics::ShardManager::GetSingleton().SpawnShard(std::move(active), whole ? settings.maxFallenObjects : settings.maxActiveShards);
             ++spawnedCount;
         }
         if (liftedCount > 0) {
@@ -1495,6 +1571,18 @@ namespace Fluggegecheimen
     namespace
     {
         // World AABB of a reference from its OBND, rotation and scale
+        bool HasRecordBounds(RE::TESObjectREFR* r)
+        {
+            auto*       base = r ? r->GetBaseObject() : nullptr;
+            const auto* bo = base ? base->As<RE::TESBoundObject>() : nullptr;
+            if (!bo) {
+                return false;
+            }
+            const auto& lo = bo->boundData.boundMin;
+            const auto& hi = bo->boundData.boundMax;
+            return hi.x > lo.x || hi.y > lo.y || hi.z > lo.z;
+        }
+
         bool RefWorldBox(RE::TESObjectREFR* r, RE::NiPoint3& lo, RE::NiPoint3& hi)
         {
             auto* base = r ? r->GetBaseObject() : nullptr;
@@ -1505,8 +1593,15 @@ namespace Fluggegecheimen
             }
             const auto& bmin = bo->boundData.boundMin;
             const auto& bmax = bo->boundData.boundMax;
-            if (bmax.x <= bmin.x && bmax.y <= bmin.y && bmax.z <= bmin.z) {
-                return false;
+            if (!HasRecordBounds(r)) {
+                // Many objects made by mods have no size in their record: measure their collision
+                Geom::Vec3 l, h;
+                if (!Physics::HavokBridge::GetCollisionBox(r, l, h)) {
+                    return false;
+                }
+                lo = ToNi(l);
+                hi = ToNi(h);
+                return true;
             }
             const float sc = r->GetScale();
             lo = { 1e30f, 1e30f, 1e30f };
@@ -1558,35 +1653,77 @@ namespace Fluggegecheimen
             return;
         }
         const float radius = std::max({ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z }) + 150.0f;
+        // What stands at the very bottom of the object: kept apart, it may as well stand on the floor
+        std::vector<RE::TESObjectREFR*> low;
+        const auto Sort = [&](RE::TESObjectREFR* r, const Geom::Vec3& l2, const Geom::Vec3& h2) {
+            if (IsLooseItem(r->GetBaseObject())) {
+                loose.push_back(r);
+            } else if (r->GetBaseObject()->GetFormType() == RE::FormType::Static ||
+                       r->GetBaseObject()->GetFormType() == RE::FormType::MovableStatic ||
+                       r->GetBaseObject()->GetFormType() == RE::FormType::Container) {
+                const auto* model = r->GetBaseObject()->As<RE::TESModel>();
+                const std::string path = model && model->GetModel() ? ToLower(model->GetModel()) : "";
+                if (path.find("marker") != std::string::npos || path.find("effects\\") != std::string::npos) {
+                    return RE::BSContainer::ForEachResult::kContinue;
+                }
+                // Neither a size nor collision, and big: a beam of light, fog
+                if (RE::NiPoint3 l3, h3; !RefWorldBox(r, l3, h3) && r->Get3D()->worldBound.radius > 55.0f) {
+                    return RE::BSContainer::ForEachResult::kContinue;
+                }
+                if (const auto* stat = r->GetBaseObject()->As<RE::TESObjectSTAT>(); stat && (stat->GetFormFlags() & (1u << 23)) != 0) {
+                    return RE::BSContainer::ForEachResult::kContinue;  // an editor marker (idle spot, heading)
+                }
+                // A big static on top is more likely a structure our object sits under: leave those
+                const bool fits = (h2.x - l2.x) < (hi.x - lo.x) * 1.5f && (h2.y - l2.y) < (hi.y - lo.y) * 1.5f;
+                // The box of a shelf at an angle reaches over the shelf next to it
+                if (fits && (!HasRecordBounds(ref) || IsOverFootprint(ref, (l2 + h2) * 0.5f))) {
+                    statics.push_back(r);
+                }
+            }
+            return RE::BSContainer::ForEachResult::kContinue;
+        };
         tes->ForEachReferenceInRange(ref, radius, [&](RE::TESObjectREFR* r) {
             if (!r || r == ref || r->IsDisabled() || r->As<RE::Actor>() || !r->Get3D() || !r->GetBaseObject()) {
                 return RE::BSContainer::ForEachResult::kContinue;
             }
-            RE::NiPoint3 l2, h2;
-            if (!RefWorldBox(r, l2, h2)) {
+            Geom::Vec3 l2, h2;
+            if (!LightWorldBox(r, l2, h2)) {
                 return RE::BSContainer::ForEachResult::kContinue;
             }
             // Its middle is over our footprint, and its bottom lies on our top or inside us (a shelf, a table
             // top). Things that merely hang above (a lamp, a shelf on the wall) have their bottom well higher.
             const float cx = (l2.x + h2.x) * 0.5f, cy = (l2.y + h2.y) * 0.5f;
             const bool  over = cx >= lo.x - 4.0f && cx <= hi.x + 4.0f && cy >= lo.y - 4.0f && cy <= hi.y + 4.0f;
-            const bool  rests = l2.z >= lo.z + 2.0f && l2.z <= hi.z + 12.0f;
-            if (!over || !rests) {
+            if (!over) {
                 return RE::BSContainer::ForEachResult::kContinue;
             }
-            if (IsLooseItem(r->GetBaseObject())) {
-                loose.push_back(r);
-            } else if (r->GetBaseObject()->GetFormType() == RE::FormType::Static ||
-                       r->GetBaseObject()->GetFormType() == RE::FormType::MovableStatic) {
-                if (const auto* stat = r->GetBaseObject()->As<RE::TESObjectSTAT>(); stat && (stat->GetFormFlags() & (1u << 23)) != 0) {
-                    return RE::BSContainer::ForEachResult::kContinue;  // an editor marker (idle spot, heading)
-                }
-                // A big static on top is more likely a structure our object sits under: leave those
-                if ((h2.x - l2.x) < (hi.x - lo.x) * 1.5f && (h2.y - l2.y) < (hi.y - lo.y) * 1.5f) {
-                    statics.push_back(r);
-                }
+            switch (ObjectClassifier::ClassifyRestHeight(l2.z, lo.z, hi.z)) {
+            case ObjectClassifier::RestHeight::On:
+                return Sort(r, l2, h2);
+            case ObjectClassifier::RestHeight::AtBottom:
+                low.push_back(r);
+                break;
+            default:
+                break;
             }
             return RE::BSContainer::ForEachResult::kContinue;
+        });
+        // The bottom board of a shelf can lie below the size its record gives: what stands there falls with
+        // it, unless the floor or something else is right under it (a basket under a table)
+        for (auto* r : low) {
+            Geom::Vec3 l2, h2;
+            if (LightWorldBox(r, l2, h2) && !HasOtherSupport(r, l2, h2, Attachment::Rests, ref->GetFormID(), 3.0f, nullptr)) {
+                Sort(r, l2, h2);
+            }
+        }
+        std::erase_if(statics, [&](RE::TESObjectREFR* r) {
+            Geom::Vec3 l, h;
+            RE::FormID holder = 0;
+            if (!LightWorldBox(r, l, h) || !HasOtherSupport(r, l, h, Attachment::Rests, ref->GetFormID(), 3.0f, &holder)) {
+                return false;
+            }
+            spdlog::info("DestructionController: 0x{:08X} on broken 0x{:08X} stays: it also stands on 0x{:08X}.", r->GetFormID(), ref->GetFormID(), holder);
+            return true;
         });
     }
 
@@ -1718,7 +1855,8 @@ namespace Fluggegecheimen
         }
 
         // Is there a wall, a floor or another piece of furniture that holds this light as well?
-        bool HasOtherSupport(RE::TESObjectREFR* light, const Geom::Vec3& lo, const Geom::Vec3& hi, Attachment how, RE::FormID brokenID)
+        bool HasOtherSupport(RE::TESObjectREFR* light, const Geom::Vec3& lo, const Geom::Vec3& hi, Attachment how, RE::FormID brokenID,
+                             float reachDown, RE::FormID* outHolder)
         {
             auto* cell = light->GetParentCell();
             auto* world = cell ? cell->GetbhkWorld() : nullptr;
@@ -1737,6 +1875,9 @@ namespace Fluggegecheimen
                     auto* hitRef = hit.refFormID ? RE::TESForm::LookupByID<RE::TESObjectREFR>(hit.refFormID) : nullptr;
                     auto* hitBase = hitRef ? hitRef->GetBaseObject() : nullptr;
                     if (hitRef != light && GetLightRole(hitRef) == LightRole::None && !(hitBase && IsLooseItem(hitBase))) {
+                        if (outHolder) {
+                            *outHolder = hit.refFormID;
+                        }
                         return true;
                     }
                     start = hit.point + dir * 1.0f;  // itself, the candle next to it, or a plate under it
@@ -1744,7 +1885,7 @@ namespace Fluggegecheimen
                 return false;
             };
             const Geom::Vec3 c = (lo + hi) * 0.5f;
-            if (Reaches(c, { c.x, c.y, lo.z - 8.0f })) {
+            if (Reaches(c, { c.x, c.y, lo.z - reachDown })) {
                 return true;
             }
             if (how != Attachment::Mounted) {
@@ -1790,7 +1931,7 @@ namespace Fluggegecheimen
             if (how == Attachment::Rests && !IsOverFootprint(support, (l + h) * 0.5f)) {
                 how = Attachment::Mounted;  // only beside it: a wall may hold it
             }
-            if (how != Attachment::None && !HasOtherSupport(r, l, h, how, support->GetFormID())) {
+            if (how != Attachment::None && !HasOtherSupport(r, l, h, how, support->GetFormID(), 8.0f)) {
                 out.push_back(r);
             }
         }
@@ -1868,6 +2009,11 @@ namespace Fluggegecheimen
             return;
         }
         spdlog::info("DestructionController: ref=0x{:08X} cannot be cut into pieces; removed because what held it broke.", refFormID);
+        if (ref->GetBaseObject() && ref->GetBaseObject()->Is(RE::FormType::Container) &&
+            Config::GetSingleton().GetSettings().spillContainerContents) {
+            const auto& p = ref->GetPosition();
+            SpillContainerLoot(ref, { p.x, p.y, p.z });
+        }
         const auto flames = CollectFlames(ref);
         RemoveQuietly(ref);
         for (auto* flame : flames) {
@@ -1944,6 +2090,7 @@ namespace Fluggegecheimen
 
     void DestructionController::TickMainUpdate(float deltaSeconds)
     {
+        const Debug::FreezeWatch::Scope watch(Debug::FreezeWatch::Place::Main, "update");
         if (highlightEnabled_.load()) {
             highlightTimer_ += deltaSeconds;
             if (highlightTimer_ >= 0.25f) {
@@ -1955,16 +2102,25 @@ namespace Fluggegecheimen
             highlightApplied_ = false;
         }
         breakQueue_.BeginFrame(Config::GetSingleton().GetSettings().maxBreaksPerFrame);
-        Engine::MeshExtractor::GetSingleton().ProcessCompletedOnMainThread();
+        {
+            const Debug::FreezeWatch::Scope step(Debug::FreezeWatch::Place::Main, "mesh results");
+            Engine::MeshExtractor::GetSingleton().ProcessCompletedOnMainThread();
+        }
         Engine::GroundDents::GetSingleton().Tick();
         HitDetector::GetSingleton().PollMainUpdate(deltaSeconds);
-        StartQueuedFractures();
+        {
+            const Debug::FreezeWatch::Scope step(Debug::FreezeWatch::Place::Main, "breaking objects");
+            StartQueuedFractures();
+        }
 
         float currentGameDay = 0.0f;
         if (const auto* cal = RE::Calendar::GetSingleton()) {
             currentGameDay = cal->GetDaysPassed();
         }
-        Physics::ShardManager::GetSingleton().TickMainThread(currentGameDay);
+        {
+            const Debug::FreezeWatch::Scope step(Debug::FreezeWatch::Place::Main, "pieces");
+            Physics::ShardManager::GetSingleton().TickMainThread(currentGameDay);
+        }
 
         // Animate hit wobbles
         {

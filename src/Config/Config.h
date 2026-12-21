@@ -61,6 +61,9 @@ namespace Fluggegecheimen
         bool  dropSupportedItems{ true };    // loose items standing on / inside a broken object fall down
         bool  signsHangOnPost{ true };       // a sign on a breakable post cannot be broken itself; it goes when its post goes
         bool  lightsBreakWithSupport{ true };  // torches on a post, candles on a table go when it goes, with their flames
+        bool  supportedObjectsFall{ true };    // small objects on it fall down whole instead of breaking
+        int   maxFallenObjects{ 64 };         // the oldest one goes when there are more
+        float fallenObjectLifetimeSec{ 600.0f };  // 0 = until the cell unloads
         bool  breakSupportedStatics{ true }; // breakable static objects standing on it break with it (others stay)
         bool  treeBranchesSink{ true };   // boughs of a felled tree drop through the ground; only the trunk stays
         bool  branchBreak{ true };        // bushes and tree crowns break along their natural boughs

@@ -10,4 +10,7 @@ namespace Version
     inline constexpr std::size_t      PATCH = @PROJECT_VERSION_PATCH@;
     inline constexpr std::string_view NAME{ "@PROJECT_NAME@" };
     inline constexpr std::string_view STRING{ "@PROJECT_VERSION@" };
+    inline constexpr std::string_view FULL{ "@FULL_VERSION@" };  // with the build, if it is not a finished version
+    inline constexpr std::string_view COMMIT{ "@FLUGGEGECHEIMEN_COMMIT@" };
+    inline constexpr std::string_view BASE{ "@FLUGGEGECHEIMEN_BASE_VERSION@" };
 }

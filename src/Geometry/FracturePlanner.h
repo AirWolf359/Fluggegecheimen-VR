@@ -26,7 +26,8 @@ namespace Fluggegecheimen::Geom
         Trunk,
         Log,
         Debris,
-        CoreChunk
+        CoreChunk,
+        Whole  // an unbroken object that lost its support
     };
 
     struct FractureParams
@@ -91,6 +92,9 @@ namespace Fluggegecheimen::Geom
 
 
     public:
+        // The object in one piece, at rest: it only falls. It turns a little, so that tall things tip over.
+        [[nodiscard]] static PlannedShard PlanWhole(const RawMesh& sourceMesh, const FractureParams& params);
+
         static PlannedShard FinalizeShard(
             RawMesh               mesh,
             ShardRole             role,

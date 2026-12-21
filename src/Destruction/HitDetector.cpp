@@ -1,4 +1,5 @@
 #include "Destruction/HitDetector.h"
+#include "Debug/FreezeWatch.h"
 #include "Engine/GroundDents.h"
 #include "Config/Config.h"
 
@@ -305,6 +306,7 @@ namespace Fluggegecheimen
         const RE::TESHitEvent* a_event,
         RE::BSTEventSource<RE::TESHitEvent>*)
     {
+        const Debug::FreezeWatch::Scope watch(Debug::FreezeWatch::Place::HitEvent, "hit event");
         if (!a_event || !a_event->target) {
             return RE::BSEventNotifyControl::kContinue;
         }
@@ -372,6 +374,7 @@ namespace Fluggegecheimen
 
     void HitDetector::ProcessPendingHits()
     {
+        const Debug::FreezeWatch::Scope watch(Debug::FreezeWatch::Place::Main, "reported hits");
         std::vector<PendingHit> hits;
         {
             std::scoped_lock lock(pendingHitsMutex_);
@@ -391,7 +394,10 @@ namespace Fluggegecheimen
             meleeCooldown_ = std::max(0.0f, meleeCooldown_ - deltaSeconds);
         }
 #if defined(EXCLUSIVE_SKYRIM_VR)
-        PollVRSwings(deltaSeconds);
+        {
+            const Debug::FreezeWatch::Scope watch(Debug::FreezeWatch::Place::Main, "weapon swings");
+            PollVRSwings(deltaSeconds);
+        }
 #endif
         ProcessPendingHits();
         if (pendingShoutSweep_.exchange(false)) {
@@ -875,6 +881,7 @@ namespace Fluggegecheimen
 
     void HitDetector::TrackAndSweepProjectiles(float deltaSeconds)
     {
+        const Debug::FreezeWatch::Scope watch(Debug::FreezeWatch::Place::Main, "projectiles and explosions");
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* tes = RE::TES::GetSingleton();
         if (!player || !tes || !player->GetParentCell()) {

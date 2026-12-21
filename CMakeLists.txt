@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.23)
 
 project(
     Fluggegecheimen
-    VERSION 1.3.0
+    VERSION 0.8.0  # of the VR port: the only place where it is set. See docs/CHANGELOG.md for how it is counted.
     DESCRIPTION "Procedural 3D mesh destruction and tree felling SKSE64 plugin for Skyrim SE/AE/VR"
     LANGUAGES CXX RC
 )
@@ -27,6 +27,15 @@ set(COMMONLIB_SSE_FOLDER "" CACHE PATH "Path to MIT CommonLibSSE-NG")
 set(DEPLOY_DIR_SE "" CACHE PATH "Skyrim SE 1.5.97 MO2 deploy directory")
 set(DEPLOY_DIR_AE "" CACHE PATH "Skyrim AE 1.6.1170 MO2 deploy directory")
 set(DEPLOY_DIR_VR "" CACHE PATH "Skyrim VR MO2 deploy directory")
+
+set(FLUGGEGECHEIMEN_BASE_VERSION "1.3.0")  # the original release this port is based on
+# Which build this is, such as pr5.11; empty for the finished version. GitHub Actions sets both.
+set(FLUGGEGECHEIMEN_BUILD_LABEL "local" CACHE STRING "Added to the version number, empty for a finished version")
+set(FLUGGEGECHEIMEN_COMMIT "" CACHE STRING "Commit shown in the log")
+set(FULL_VERSION "${PROJECT_VERSION}")
+if(FLUGGEGECHEIMEN_BUILD_LABEL)
+    string(APPEND FULL_VERSION "-${FLUGGEGECHEIMEN_BUILD_LABEL}")
+endif()
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Version.h.in"
@@ -119,6 +128,7 @@ if(FLUGGEGECHEIMEN_BUILD_PLUGIN)
 
     set(PLUGIN_SOURCES
         src/Plugin.cpp
+        src/Debug/FreezeWatch.cpp
         src/Destruction/PersistenceStore.cpp
         src/Destruction/HitDetector.cpp
         src/Destruction/DestructionController.cpp
@@ -173,6 +183,7 @@ if(FLUGGEGECHEIMEN_BUILD_PLUGIN)
     )
 
     target_precompile_headers(${PROJECT_NAME} PRIVATE include/PCH.h)
+    set_source_files_properties(src/Debug/FreezeWatch.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
     if(MSVC)
         target_compile_options(${PROJECT_NAME} PRIVATE

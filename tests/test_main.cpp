@@ -771,6 +771,87 @@ namespace
         Check(FracturePlanner::PlanFracture(sheet, fp).size() > 1, "A flat cloth is cut into pieces");
     }
 
+    void TestSupportedObjectsFallWhole()
+    {
+        using namespace Fluggegecheimen;
+        using OC = ObjectClassifier;
+        Check(OC::FallsWhole("", "Hylios\\clutter\\Books\\BookPileLarge01.nif", { 30, 45, 20 }), "A pile of books");
+        Check(OC::FallsWhole("", "Clutter\\Common\\InkWell01.nif", { 4, 4, 5 }), "An ink well");
+        Check(!OC::FallsWhole("", "Architecture\\Whiterun\\NobleTableLong03ClothWR01.nif", { 100, 60, 10 }), "A table runner breaks");
+        Check(!OC::FallsWhole("", "Furniture\\Noble\\NobleShelf02.nif", { 82, 28, 201 }), "A shelf breaks");
+
+        Settings         settings{};
+        OverrideDatabase none{};
+        ObjectDescriptor d{};
+        d.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        d.modelPath = "Clutter\\Common\\InkWell01.nif";
+        d.diagonalExtent = 6.0f;
+        Check(!OC::Classify(d, settings, none).destructible, "Too small to be broken");
+        d.isFalling = true;
+        Check(OC::Classify(d, settings, none).destructible, "But it falls");
+        d.isQuestObject = true;
+        Check(!OC::Classify(d, settings, none).destructible, "Quest objects stay");
+
+        // What a script placed while playing is left alone; what was dropped can still break
+        ObjectDescriptor placed{};
+        placed.formType = static_cast<std::uint8_t>(KnownFormType::Ammo);  // Durability VR's bursting shield is one
+        placed.modelPath = "durability\\ExplodingShield.nif";
+        placed.diagonalExtent = 60.0f;
+        placed.isCreatedInGame = true;
+        Check(OC::Classify(placed, settings, none).reason == std::string("CreatedDuringPlay"), "Placed by a script");
+        placed.isFalling = true;
+        Check(!OC::Classify(placed, settings, none).destructible, "Also when it would fall");
+        placed.formType = static_cast<std::uint8_t>(KnownFormType::Static);
+        Check(!OC::Classify(placed, settings, none).destructible, "A static placed by a script");
+        ObjectDescriptor dropped{};
+        dropped.formType = static_cast<std::uint8_t>(KnownFormType::Potion);
+        dropped.modelPath = "Clutter\\Potions\\PotionStaminaLesser.nif";
+        dropped.diagonalExtent = 30.0f;
+        dropped.isCreatedInGame = true;
+        Check(OC::Classify(dropped, settings, none).destructible, "A dropped potion still breaks");
+
+        // A flat box, well away from its own origin
+        RawMesh box;
+        SubMesh sm;
+        for (int i = 0; i < 8; ++i) {
+            RawVertex v{};
+            v.pos = { (i & 1) ? 120.0f : 100.0f, (i & 2) ? 30.0f : 0.0f, (i & 4) ? 6.0f : 0.0f };
+            sm.vertices.push_back(v);
+        }
+        sm.indices = { 0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5 };
+        box.submeshes.push_back(sm);
+        box.RecomputeBounds();
+        FractureParams params{};
+        const auto     whole = FracturePlanner::PlanWhole(box, params);
+        Check(whole.role == ShardRole::Whole && whole.mesh.TotalTriangles() == 12, "It stays in one piece");
+        Check(whole.linearVelocityLocal.LengthSq() == 0.0f, "It only falls");
+        Check((whole.localOffset - Vec3{ 110.0f, 15.0f, 3.0f }).Length() < 0.5f, "It starts where it stood");
+        const auto h = whole.boxHalfExtents;
+        Check(std::abs(h.x * h.y * h.z - 10.0f * 15.0f * 3.0f) < 100.0f, "Its collision has its size");
+
+        // Falling objects do not use up the breaks of a frame, up to a limit
+        BreakQueue<int> q;
+        for (int i = 0; i < 20; ++i) {
+            q.Push(i);
+        }
+        q.BeginFrame(2);
+        int started = 0;
+        while (q.TakeNext()) {
+            q.StartedCheap();
+            Check(q.TryBreak(true), "A falling object that may start may also fall");
+            ++started;
+        }
+        Check(started == 6, "Four falling ones for free, then two more");
+
+        auto& cfg = Config::GetSingleton();
+        cfg.ResetToDefaults();
+        Check(cfg.GetSettings().supportedObjectsFall && cfg.GetSettings().maxFallenObjects == 64, "On by default");
+        cfg.LoadFromIniString("[Categories]\nbSupportedObjectsFall=false\niMaxFallenObjects=2\nfFallenObjectLifetimeSec=30\n");
+        Check(!cfg.GetSettings().supportedObjectsFall && cfg.GetSettings().maxFallenObjects == 8 && cfg.GetSettings().fallenObjectLifetimeSec == 30.0f,
+              "The settings are read and kept in range");
+        cfg.ResetToDefaults();
+    }
+
     void TestLightsAndTheirSupports()
     {
         using namespace Fluggegecheimen;
@@ -799,6 +880,14 @@ namespace
         Check(OC::IsInFootprint({ 60, 8, 60 }, shelfLo, shelfHi, 4.0f), "On the shelf");
         Check(!OC::IsInFootprint({ 0, 40, 60 }, shelfLo, shelfHi, 4.0f), "On the wall beside the shelf");
         Check(!OC::IsInFootprint({ 0, 0, 0 }, {}, {}, 4.0f), "No bounds");
+        // RuinShelfSmallFull01 at z -87.5: its record starts 25 up, the urns on its lowest board stand 21.5 up
+        using RH = OC::RestHeight;
+        Check(OC::ClassifyRestHeight(-66.0f, -62.5f, 131.5f) == RH::AtBottom, "Urn on the lowest board, below the record's size");
+        Check(OC::ClassifyRestHeight(-87.5f, -87.5f, -10.0f) == RH::AtBottom, "Basket on the floor under a table: the floor decides");
+        Check(OC::ClassifyRestHeight(-21.0f, -62.5f, 131.5f) == RH::On, "Pot on a middle board");
+        Check(OC::ClassifyRestHeight(140.0f, -62.5f, 131.5f) == RH::On, "Jar on top");
+        Check(OC::ClassifyRestHeight(160.0f, -62.5f, 131.5f) == RH::None, "Lamp hanging above");
+        Check(OC::ClassifyRestHeight(-75.0f, -62.5f, 131.5f) == RH::None, "Well below it");
 
         Settings         settings{};
         OverrideDatabase never{};
@@ -840,9 +929,10 @@ int main()
     TestFloorGuard();
     TestDecorationsBreakWithTheirFurniture();
     TestLightsAndTheirSupports();
+    TestSupportedObjectsFallWhole();
 
     if (g_failures == 0) {
-        std::cout << "[FluggegecheimenTests] All 16 unit test suites PASSED.\n";
+        std::cout << "[FluggegecheimenTests] All 17 unit test suites PASSED.\n";
         return 0;
     }
     std::cerr << "[FluggegecheimenTests] FAILED suites: " << g_failures << "\n";

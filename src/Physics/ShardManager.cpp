@@ -16,7 +16,7 @@ namespace Fluggegecheimen::Physics
     {
         std::scoped_lock lock(mutex_);
         if (!shard.persistentStump) {
-            EvictOldestDebrisIfNeededLocked(std::max(maxActivePoolSize, 8));
+            EvictOldestDebrisIfNeededLocked(std::max(maxActivePoolSize, 8), shard.role == Geom::ShardRole::Whole);
         }
         const std::uint64_t id = nextShardId_++;
         shard.id = id;
@@ -465,18 +465,19 @@ namespace Fluggegecheimen::Physics
         retired_.push_back(std::move(batch));
     }
 
-    void ShardManager::EvictOldestDebrisIfNeededLocked(int maxActivePoolSize)
+    void ShardManager::EvictOldestDebrisIfNeededLocked(int maxActivePoolSize, bool whole)
     {
+        const auto  counts = [&](const ActiveShard& s) { return !s.persistentStump && (s.role == Geom::ShardRole::Whole) == whole; };
         std::size_t nonStumps = 0;
         for (const auto& s : shards_) {
-            if (!s.persistentStump) {
+            if (counts(s)) {
                 ++nonStumps;
             }
         }
         while (nonStumps >= static_cast<std::size_t>(maxActivePoolSize)) {
             bool erased = false;
             for (std::size_t i = 0; i < shards_.size(); ++i) {
-                if (!shards_[i].persistentStump) {
+                if (counts(shards_[i])) {
                     RetireShardLocked(std::move(shards_[i]));
                     shards_.erase(shards_.begin() + static_cast<std::ptrdiff_t>(i));
                     --nonStumps;

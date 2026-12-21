@@ -118,7 +118,8 @@ namespace Fluggegecheimen::Physics
         void RetireShardLocked(ActiveShard&& shard);
         void RetryPendingRemovalsLocked();
         static void GuardAgainstFloor(ActiveShard& s);
-        void EvictOldestDebrisIfNeededLocked(int maxActivePoolSize);
+        // Pieces and whole fallen objects each have their own limit
+        void EvictOldestDebrisIfNeededLocked(int maxActivePoolSize, bool whole);
 
         mutable std::mutex mutex_;
         std::uint64_t nextShardId_{ 1 };

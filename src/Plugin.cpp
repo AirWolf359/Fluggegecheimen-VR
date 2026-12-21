@@ -1,4 +1,5 @@
 #include "Plugin.h"
+#include "Debug/FreezeWatch.h"
 
 #include "Config/Config.h"
 #include "Destruction/DestructionController.h"
@@ -22,6 +23,7 @@ namespace Fluggegecheimen
         {
             static void thunk()
             {
+                Debug::FreezeWatch::Beat();
                 orig();
 
                 static auto lastTick = std::chrono::steady_clock::now();
@@ -107,9 +109,11 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 
     const auto runtimeVer = REL::Module::get().version();
     spdlog::info(
-        "{} v{} VR test7b loaded (runtime {}.{}.{}.{}).",
+        "{} VR {}{} loaded, based on {} (runtime {}.{}.{}.{}).",
         Version::NAME,
-        Version::STRING,
+        Version::FULL,
+        Version::COMMIT.empty() ? std::string() : fmt::format(" ({})", Version::COMMIT),
+        Version::BASE,
         runtimeVer.major(),
         runtimeVer.minor(),
         runtimeVer.patch(),

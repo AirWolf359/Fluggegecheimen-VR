@@ -63,6 +63,7 @@ namespace Fluggegecheimen::Physics
         bool         isStatic{ false };
         std::uint32_t collisionLayer{ 4 };  // kClutter by default
         std::uint16_t systemGroup{ 0 };
+        bool          fullSize{ false };   // the collider is as big as the object (pieces get a smaller one: they start side by side)
         bool          continuous{ true };  // never skips through a thin floor; false for pieces that start inside something solid
     };
 
@@ -104,6 +105,8 @@ namespace Fluggegecheimen::Physics
                                      const RE::hkpRigidBody* rb,
                                      RE::NiAVObject*         node);
         static void              ApplyImpulse(RE::hkpRigidBody* rb, const Geom::Vec3& impulseWorld);
+        // The box around an object's collision, in game units. False if it has none.
+        static bool              GetCollisionBox(RE::TESObjectREFR* ref, Geom::Vec3& lo, Geom::Vec3& hi);
         static void              RemoveRefCollisionFromWorld(RE::TESObjectREFR* ref);
 
         static RE::hkQuaternion  NiMatrixToHkQuat(const RE::NiMatrix3& mat);

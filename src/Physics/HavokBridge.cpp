@@ -221,7 +221,7 @@ namespace Fluggegecheimen::Physics
     {
         const float worldScale = RE::bhkWorld::GetWorldScale();
         // Slightly shrink dynamic box colliders so sibling shards don't overlap and explode on spawn
-        const float heScale = desc.isStatic ? 1.0f : 0.76f;
+        const float heScale = desc.isStatic ? 1.0f : desc.fullSize ? 0.95f : 0.76f;
         const float minHalf = (desc.isStatic ? 0.04f : 0.035f) / worldScale;
         return { std::max(desc.halfExtentsSkyrim.x * heScale, minHalf),
                  std::max(desc.halfExtentsSkyrim.y * heScale, minHalf),
@@ -526,6 +526,40 @@ namespace Fluggegecheimen::Physics
         const float scale = RE::bhkWorld::GetWorldScale();
         RE::hkVector4 imp(impulseWorld.x * scale, impulseWorld.y * scale, impulseWorld.z * scale, 0.0f);
         rb->ApplyLinearImpulse(imp);
+    }
+
+    bool HavokBridge::GetCollisionBox(RE::TESObjectREFR* ref, Geom::Vec3& lo, Geom::Vec3& hi)
+    {
+        auto* obj3D = ref ? ref->Get3D() : nullptr;
+        if (!obj3D) {
+            return false;
+        }
+        const float scale = RE::bhkWorld::GetWorldScale();
+        lo = { 1e30f, 1e30f, 1e30f };
+        hi = { -1e30f, -1e30f, -1e30f };
+        bool found = false;
+        // Without the world lock on purpose: this is called while a cell's reference list is locked, and waiting for Havok
+        // there could lock up the game. Only the body's own shape and place are read, on the main thread.
+        RE::BSVisit::TraverseScenegraphCollision(obj3D, [&](RE::bhkNiCollisionObject* collision) {
+            auto*       bhkBody = collision->body ? collision->body->AsBhkRigidBody() : nullptr;
+            const auto* body = bhkBody ? static_cast<const RE::hkpRigidBody*>(bhkBody->referencedObject.get()) : nullptr;
+            const auto* shape = body ? body->collidable.GetShape() : nullptr;
+            if (shape) {
+                RE::hkAabb box{};
+                shape->GetAabbImpl(body->motion.motionState.transform, 0.0f, box);
+                alignas(16) float a[4], b[4];
+                _mm_store_ps(a, box.min.quad);
+                _mm_store_ps(b, box.max.quad);
+                const Geom::Vec3 l{ a[0] / scale, a[1] / scale, a[2] / scale }, h{ b[0] / scale, b[1] / scale, b[2] / scale };
+                if (l.IsFinite() && h.IsFinite() && l.x <= h.x && (h - l).Length() < 20000.0f) {
+                    lo = { std::min(lo.x, l.x), std::min(lo.y, l.y), std::min(lo.z, l.z) };
+                    hi = { std::max(hi.x, h.x), std::max(hi.y, h.y), std::max(hi.z, h.z) };
+                    found = true;
+                }
+            }
+            return RE::BSVisit::BSVisitControl::kContinue;
+        });
+        return found;
     }
 
     void HavokBridge::RemoveRefCollisionFromWorld(RE::TESObjectREFR* ref)

@@ -144,6 +144,17 @@ namespace Fluggegecheimen
                local.y >= boundMin.y - margin && local.y <= boundMax.y + margin;
     }
 
+    ObjectClassifier::RestHeight ObjectClassifier::ClassifyRestHeight(float bottomZ, float supportLoZ, float supportHiZ)
+    {
+        if (bottomZ >= supportLoZ + 2.0f && bottomZ <= supportHiZ + 12.0f) {
+            return RestHeight::On;
+        }
+        if (bottomZ >= supportLoZ - 8.0f && bottomZ < supportLoZ + 2.0f) {
+            return RestHeight::AtBottom;
+        }
+        return RestHeight::None;
+    }
+
     bool ObjectClassifier::IsFlameOf(const Geom::Vec3& flame, const Geom::Vec3& lo, const Geom::Vec3& hi, bool isFixture)
     {
         const float side = isFixture ? 15.0f : 4.0f;
@@ -181,6 +192,34 @@ namespace Fluggegecheimen
                lo.z >= supportLo.z + 2.0f && hi.z <= supportHi.z + kAbove;
     }
 
+    bool ObjectClassifier::IsLooseItem(std::uint8_t formType)
+    {
+        switch (static_cast<KnownFormType>(formType)) {
+        case KnownFormType::Weapon:
+        case KnownFormType::Armor:
+        case KnownFormType::Book:
+        case KnownFormType::Scroll:
+        case KnownFormType::Ingredient:
+        case KnownFormType::Misc:
+        case KnownFormType::Apparatus:
+        case KnownFormType::KeyMaster:
+        case KnownFormType::Potion:
+        case KnownFormType::Note:
+        case KnownFormType::SoulGem:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    bool ObjectClassifier::FallsWhole(std::string_view editorId, std::string_view modelPath, const Geom::Vec3& size)
+    {
+        constexpr float   kMaxLength = 110.0f;
+        const std::string names = ToLower(editorId) + " " + ToLower(modelPath);
+        return std::max({ size.x, size.y, size.z }) <= kMaxLength &&
+               !ContainsAny(names, { "cloth", "runner", "rug0", "rugd", "banner", "tapestry", "curtain", "cobweb", "spiderweb" });
+    }
+
     ClassificationResult ObjectClassifier::Classify(
         const ObjectDescriptor& desc,
         const Settings&         settings,
@@ -206,6 +245,11 @@ namespace Fluggegecheimen
         }
         if (desc.formType == static_cast<std::uint8_t>(KnownFormType::Light) && !desc.isLightOnBroken) {
             return { false, Geom::DestructibleKind::None, 0.0f, "LightProtected" };
+        }
+        // Placed by a script while playing, such as another mod's effect, or an arrow: leave it to whatever made it.
+        // Things that were dropped or spilled can still be broken.
+        if (desc.isCreatedInGame && !IsLooseItem(desc.formType)) {
+            return { false, Geom::DestructibleKind::None, 0.0f, "CreatedDuringPlay" };
         }
         if (settings.protectQuestRefs && desc.isQuestObject) {
             return { false, Geom::DestructibleKind::None, 0.0f, "QuestObject" };
@@ -246,7 +290,7 @@ namespace Fluggegecheimen
 
         // Quest, scripted, unique and blacklisted ones were sorted out above. Categories, size and "never breaks" rules
         // are about hitting it; this one would otherwise hang in the air.
-        if (desc.isLightOnBroken) {
+        if (desc.isLightOnBroken || desc.isFalling) {
             return { true, Geom::DestructibleKind::GenericProp, 1.0f, "OK" };
         }
 
