@@ -140,6 +140,7 @@ namespace Fluggegecheimen
         bool  menuRequireAlt{ false };
         int   language{ 0 };  // 0 = EN, 1 = RU
         bool  debugOverlay{ false };
+        bool  freezeWatch{ true };  // log where the game is stuck when the main loop stops (testing aid)
         int   blacklistVK{ 46 };  // VK_DELETE, used with Shift: blacklist the model under the crosshair
     };
 

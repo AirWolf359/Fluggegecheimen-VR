@@ -619,6 +619,7 @@ namespace Fluggegecheimen::UI
 
         // Hot-apply every edit immediately!
         Config::GetSingleton().SetSettings(g_editSettings);
+        Debug::FreezeWatch::SetEnabled(g_editSettings.freezeWatch);
         ImGui::End();
     }
 
@@ -775,6 +776,7 @@ namespace Fluggegecheimen::UI
         ImGui::Checkbox(Tr(ru, "Protect Unique Named Refs", "Защита уникальных объектов"), &g_editSettings.protectNamedUniqueRefs);
         ImGui::SliderFloat(Tr(ru, "Min Size Extent", "Мин. размер объекта"), &g_editSettings.minObjectExtent, 2.0f, 100.0f, "%.0f");
         ImGui::SliderFloat(Tr(ru, "Max Size Extent", "Макс. размер (кроме деревьев)"), &g_editSettings.maxObjectExtent, 200.0f, 4000.0f, "%.0f");
+        ImGui::Checkbox(Tr(ru, "Log Freezes", "Записывать зависания"), &g_editSettings.freezeWatch);
 
         ImGui::Separator();
         ImGui::Text("%s", Tr(ru, "Blacklist (models that never break):", "Чёрный список (модели, которые не ломаются):"));
