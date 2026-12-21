@@ -21,10 +21,16 @@ namespace Fluggegecheimen::Debug::FreezeWatch
     {
         constexpr std::uint64_t kFirstReportMs = 10'000;
         constexpr std::uint64_t kSecondReportMs = 30'000;  // the same stack again: waiting; another one: an endless loop
+        // Loading a big save can stop the main loop for a minute; only a load that takes this long is reported
+        constexpr std::uint64_t kLoadingReportMs = 120'000;
+        constexpr std::uint64_t kLoadingSecondReportMs = 150'000;
         constexpr std::size_t   kMaxStackBytes = 128 * 1024;
         constexpr int           kMaxFrames = 40;
 
         std::atomic<std::uint64_t> g_beats{ 0 };
+        std::atomic<bool>          g_enabled{ false };  // until the settings are read
+        std::atomic<bool>          g_started{ false };
+        std::atomic<bool>          g_loading[static_cast<int>(Loading::Count)]{};
         std::atomic<const char*>   g_step[static_cast<int>(Place::Count)]{};
         std::atomic<int>           g_depth[static_cast<int>(Place::Count)]{};
         HANDLE                     g_mainThread = nullptr;
@@ -107,11 +113,22 @@ namespace Fluggegecheimen::Debug::FreezeWatch
             }
         }
 
-        void Report(std::uint64_t stoppedMs)
+        bool IsLoading()
         {
-            spdlog::warn("FreezeWatch: the game's main loop has not run for {} s (normal while loading). Inside this mod: main update={}, "
-                         "render hook={}, hit event={}.",
-                         stoppedMs / 1000, StepText(Place::Main), StepText(Place::Render), StepText(Place::HitEvent));
+            for (const auto& flag : g_loading) {
+                if (flag.load()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void Report(std::uint64_t stoppedMs, bool loading)
+        {
+            spdlog::warn("FreezeWatch: the game's main loop has not run for {} s{}. Inside this mod: main update={}, render hook={}, "
+                         "hit event={}.",
+                         stoppedMs / 1000, loading ? " while loading" : "", StepText(Place::Main), StepText(Place::Render),
+                         StepText(Place::HitEvent));
             LogMainThreadStack();
         }
 
@@ -120,23 +137,31 @@ namespace Fluggegecheimen::Debug::FreezeWatch
             std::uint64_t lastBeats = 0;
             std::uint64_t lastChange = ::GetTickCount64();
             int           reports = 0;
+            bool          loading = false;  // the game loaded at some point of this stop
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::seconds(1));
                 const auto now = ::GetTickCount64();
                 const auto beats = g_beats.load();
-                if (beats != lastBeats) {
+                if (beats != lastBeats || !g_enabled.load()) {
+                    const auto stopped = now - lastChange;
                     if (reports > 0) {
-                        spdlog::info("FreezeWatch: the main loop runs again after {} s.", (now - lastChange) / 1000);
+                        spdlog::info("FreezeWatch: the main loop runs again after {} s.", stopped / 1000);
+                    } else if (loading && stopped >= kFirstReportMs && beats != lastBeats) {
+                        spdlog::info("FreezeWatch: loading held the main loop for {} s.", stopped / 1000);
                     }
                     lastBeats = beats;
                     lastChange = now;
                     reports = 0;
+                    loading = false;
                     continue;
                 }
+                loading = loading || IsLoading();
                 const auto stopped = now - lastChange;
-                if ((reports == 0 && stopped >= kFirstReportMs) || (reports == 1 && stopped >= kSecondReportMs)) {
+                const auto first = loading ? kLoadingReportMs : kFirstReportMs;
+                const auto second = loading ? kLoadingSecondReportMs : kSecondReportMs;
+                if ((reports == 0 && stopped >= first) || (reports == 1 && stopped >= second)) {
                     ++reports;
-                    Report(stopped);
+                    Report(stopped, loading);
                 }
             }
         }
@@ -144,7 +169,8 @@ namespace Fluggegecheimen::Debug::FreezeWatch
 
     void Beat() noexcept
     {
-        if (g_beats.fetch_add(1) != 0) {
+        g_beats.fetch_add(1);
+        if (!g_enabled.load() || g_started.exchange(true)) {
             return;
         }
         g_stackTop = reinterpret_cast<std::uintptr_t>(reinterpret_cast<const NT_TIB*>(::NtCurrentTeb())->StackBase);
@@ -157,6 +183,16 @@ namespace Fluggegecheimen::Debug::FreezeWatch
             spdlog::info("FreezeWatch: watching the main loop.");
         } catch (...) {
         }
+    }
+
+    void SetEnabled(bool enabled) noexcept
+    {
+        g_enabled.store(enabled);
+    }
+
+    void SetLoading(Loading source, bool loading) noexcept
+    {
+        g_loading[static_cast<int>(source)].store(loading);
     }
 
     Scope::Scope(Place place, const char* step) noexcept : place_(place)

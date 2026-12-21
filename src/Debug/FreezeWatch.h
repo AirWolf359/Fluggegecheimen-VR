@@ -12,8 +12,21 @@ namespace Fluggegecheimen::Debug::FreezeWatch
         Count
     };
 
-    // Every frame, on the main thread. The first call starts the watch.
+    // What tells us the game is loading: the main loop may stand still for long then, and that is no freeze
+    enum class Loading
+    {
+        Game,  // between the pre-load and post-load messages of a save
+        Menu,  // the loading screen is open
+        Count
+    };
+
+    // Every frame, on the main thread. The first call while enabled starts the watch.
     void Beat() noexcept;
+
+    // From the bFreezeWatch setting. Off: no reports; the watch thread, once started, only sleeps.
+    void SetEnabled(bool enabled) noexcept;
+
+    void SetLoading(Loading source, bool loading) noexcept;
 
     // Marks what this mod is doing while it is in scope. The name must be a literal.
     class Scope
