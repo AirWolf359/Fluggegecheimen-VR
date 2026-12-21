@@ -114,6 +114,12 @@ namespace Fluggegecheimen
         // object's own space, really over or in its footprint? False without bounds.
         [[nodiscard]] static bool IsInFootprint(const Geom::Vec3& local, const Geom::Vec3& boundMin, const Geom::Vec3& boundMax, float margin);
 
+        // Where does the bottom of something over an object's footprint lie, measured against the object's box?
+        // On: on its top or on a board inside it. AtBottom: at its very bottom, where a shelf's lowest board can
+        // lie below the size its record gives, but the floor beside it lies too. None: above it, or under it.
+        enum class RestHeight : std::uint8_t { None, On, AtBottom };
+        [[nodiscard]] static RestHeight ClassifyRestHeight(float bottomZ, float supportLoZ, float supportHiZ);
+
         // Does a flame at this point belong to the object in this box?
         [[nodiscard]] static bool IsFlameOf(const Geom::Vec3& flame, const Geom::Vec3& lo, const Geom::Vec3& hi, bool isFixture);
 

@@ -144,6 +144,17 @@ namespace Fluggegecheimen
                local.y >= boundMin.y - margin && local.y <= boundMax.y + margin;
     }
 
+    ObjectClassifier::RestHeight ObjectClassifier::ClassifyRestHeight(float bottomZ, float supportLoZ, float supportHiZ)
+    {
+        if (bottomZ >= supportLoZ + 2.0f && bottomZ <= supportHiZ + 12.0f) {
+            return RestHeight::On;
+        }
+        if (bottomZ >= supportLoZ - 8.0f && bottomZ < supportLoZ + 2.0f) {
+            return RestHeight::AtBottom;
+        }
+        return RestHeight::None;
+    }
+
     bool ObjectClassifier::IsFlameOf(const Geom::Vec3& flame, const Geom::Vec3& lo, const Geom::Vec3& hi, bool isFixture)
     {
         const float side = isFixture ? 15.0f : 4.0f;

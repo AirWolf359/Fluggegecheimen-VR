@@ -1653,22 +1653,9 @@ namespace Fluggegecheimen
             return;
         }
         const float radius = std::max({ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z }) + 150.0f;
-        tes->ForEachReferenceInRange(ref, radius, [&](RE::TESObjectREFR* r) {
-            if (!r || r == ref || r->IsDisabled() || r->As<RE::Actor>() || !r->Get3D() || !r->GetBaseObject()) {
-                return RE::BSContainer::ForEachResult::kContinue;
-            }
-            Geom::Vec3 l2, h2;
-            if (!LightWorldBox(r, l2, h2)) {
-                return RE::BSContainer::ForEachResult::kContinue;
-            }
-            // Its middle is over our footprint, and its bottom lies on our top or inside us (a shelf, a table
-            // top). Things that merely hang above (a lamp, a shelf on the wall) have their bottom well higher.
-            const float cx = (l2.x + h2.x) * 0.5f, cy = (l2.y + h2.y) * 0.5f;
-            const bool  over = cx >= lo.x - 4.0f && cx <= hi.x + 4.0f && cy >= lo.y - 4.0f && cy <= hi.y + 4.0f;
-            const bool  rests = l2.z >= lo.z + 2.0f && l2.z <= hi.z + 12.0f;
-            if (!over || !rests) {
-                return RE::BSContainer::ForEachResult::kContinue;
-            }
+        // What stands at the very bottom of the object: kept apart, it may as well stand on the floor
+        std::vector<RE::TESObjectREFR*> low;
+        const auto Sort = [&](RE::TESObjectREFR* r, const Geom::Vec3& l2, const Geom::Vec3& h2) {
             if (IsLooseItem(r->GetBaseObject())) {
                 loose.push_back(r);
             } else if (r->GetBaseObject()->GetFormType() == RE::FormType::Static ||
@@ -1694,7 +1681,41 @@ namespace Fluggegecheimen
                 }
             }
             return RE::BSContainer::ForEachResult::kContinue;
+        };
+        tes->ForEachReferenceInRange(ref, radius, [&](RE::TESObjectREFR* r) {
+            if (!r || r == ref || r->IsDisabled() || r->As<RE::Actor>() || !r->Get3D() || !r->GetBaseObject()) {
+                return RE::BSContainer::ForEachResult::kContinue;
+            }
+            Geom::Vec3 l2, h2;
+            if (!LightWorldBox(r, l2, h2)) {
+                return RE::BSContainer::ForEachResult::kContinue;
+            }
+            // Its middle is over our footprint, and its bottom lies on our top or inside us (a shelf, a table
+            // top). Things that merely hang above (a lamp, a shelf on the wall) have their bottom well higher.
+            const float cx = (l2.x + h2.x) * 0.5f, cy = (l2.y + h2.y) * 0.5f;
+            const bool  over = cx >= lo.x - 4.0f && cx <= hi.x + 4.0f && cy >= lo.y - 4.0f && cy <= hi.y + 4.0f;
+            if (!over) {
+                return RE::BSContainer::ForEachResult::kContinue;
+            }
+            switch (ObjectClassifier::ClassifyRestHeight(l2.z, lo.z, hi.z)) {
+            case ObjectClassifier::RestHeight::On:
+                return Sort(r, l2, h2);
+            case ObjectClassifier::RestHeight::AtBottom:
+                low.push_back(r);
+                break;
+            default:
+                break;
+            }
+            return RE::BSContainer::ForEachResult::kContinue;
         });
+        // The bottom board of a shelf can lie below the size its record gives: what stands there falls with
+        // it, unless the floor or something else is right under it (a basket under a table)
+        for (auto* r : low) {
+            Geom::Vec3 l2, h2;
+            if (LightWorldBox(r, l2, h2) && !HasOtherSupport(r, l2, h2, Attachment::Rests, ref->GetFormID(), 3.0f, nullptr)) {
+                Sort(r, l2, h2);
+            }
+        }
         std::erase_if(statics, [&](RE::TESObjectREFR* r) {
             Geom::Vec3 l, h;
             RE::FormID holder = 0;

@@ -880,6 +880,14 @@ namespace
         Check(OC::IsInFootprint({ 60, 8, 60 }, shelfLo, shelfHi, 4.0f), "On the shelf");
         Check(!OC::IsInFootprint({ 0, 40, 60 }, shelfLo, shelfHi, 4.0f), "On the wall beside the shelf");
         Check(!OC::IsInFootprint({ 0, 0, 0 }, {}, {}, 4.0f), "No bounds");
+        // RuinShelfSmallFull01 at z -87.5: its record starts 25 up, the urns on its lowest board stand 21.5 up
+        using RH = OC::RestHeight;
+        Check(OC::ClassifyRestHeight(-66.0f, -62.5f, 131.5f) == RH::AtBottom, "Urn on the lowest board, below the record's size");
+        Check(OC::ClassifyRestHeight(-87.5f, -87.5f, -10.0f) == RH::AtBottom, "Basket on the floor under a table: the floor decides");
+        Check(OC::ClassifyRestHeight(-21.0f, -62.5f, 131.5f) == RH::On, "Pot on a middle board");
+        Check(OC::ClassifyRestHeight(140.0f, -62.5f, 131.5f) == RH::On, "Jar on top");
+        Check(OC::ClassifyRestHeight(160.0f, -62.5f, 131.5f) == RH::None, "Lamp hanging above");
+        Check(OC::ClassifyRestHeight(-75.0f, -62.5f, 131.5f) == RH::None, "Well below it");
 
         Settings         settings{};
         OverrideDatabase never{};

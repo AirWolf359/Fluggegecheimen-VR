@@ -16,6 +16,7 @@ builds keep their names below and would have been:
   (`iMaxFallenObjects`, `fFallenObjectLifetimeSec`). Cloth, signs and big objects break as before.
 - Objects without a size in their record are noticed, like the book piles of some modlists: their collision is measured.
 - Urns, jars and other containers on broken furniture are noticed. Empty ones fall; the others break and spill their contents.
+- Things on the lowest board of a shelf fall with it too (the urns on the ruin shelves in Farengar's study). Things on the floor under furniture still stay.
 - Breaking an urn or pot that is a container spills its contents instead of deleting them.
 - What also stands on something else stays when one of the two breaks.
 - Objects a script places while playing are left alone, such as another mod's effects (Durability VR's bursting shield) or
