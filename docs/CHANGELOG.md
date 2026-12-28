@@ -10,6 +10,11 @@ builds keep their names below and would have been:
 | test7 | 0.7.0 |
 | test7b | 0.7.1 |
 
+## 0.8.1 (not released yet)
+- The freeze log is quieter: while a save loads or a loading screen is up, it only reports after 2 minutes, and a long
+  load gets one short line instead of a stack. It can be turned off (`bFreezeWatch`, "Log Freezes" in the menu). It is a
+  testing aid and will be taken out before a public release.
+
 ## 0.8.0 (2026-12-20)
 - Small objects on broken furniture fall down whole instead of breaking: books, pots, plates, candlesticks, ink wells
   (`bSupportedObjectsFall`). They can still be smashed on the floor. They stay for 10 minutes or until a save is loaded

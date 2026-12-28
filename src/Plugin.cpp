@@ -39,6 +39,30 @@ namespace Fluggegecheimen
             static inline REL::Relocation<decltype(thunk)> orig;
         };
 
+        // The loading screen: the main loop may stand still behind it for a long time
+        class LoadingMenuWatch final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+        {
+        public:
+            static LoadingMenuWatch* GetSingleton()
+            {
+                static LoadingMenuWatch instance;
+                return &instance;
+            }
+
+            RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+            {
+                if (event && event->menuName == RE::LoadingMenu::MENU_NAME) {
+                    Debug::FreezeWatch::SetLoading(Debug::FreezeWatch::Loading::Menu, event->opening);
+                }
+                return RE::BSEventNotifyControl::kContinue;
+            }
+        };
+
+        void ApplyFreezeWatchSetting()
+        {
+            Debug::FreezeWatch::SetEnabled(Config::GetSingleton().GetSettings().freezeWatch);
+        }
+
         void OnSKSEMessage(SKSE::MessagingInterface::Message* msg)
         {
             if (!msg) {
@@ -48,6 +72,10 @@ namespace Fluggegecheimen
             case SKSE::MessagingInterface::kDataLoaded:
                 Config::GetSingleton().InitializePaths("Data/SKSE/Plugins");
                 Config::GetSingleton().LoadFromDisk();
+                ApplyFreezeWatchSetting();
+                if (auto* ui = RE::UI::GetSingleton()) {
+                    ui->AddEventSink<RE::MenuOpenCloseEvent>(LoadingMenuWatch::GetSingleton());
+                }
                 DestructionController::GetSingleton().OnDataLoaded();
                 HitDetector::GetSingleton().RegisterSinks();
 #if defined(EXCLUSIVE_SKYRIM_VR)
@@ -55,11 +83,14 @@ namespace Fluggegecheimen
 #endif
                 break;
             case SKSE::MessagingInterface::kPreLoadGame:
+                Debug::FreezeWatch::SetLoading(Debug::FreezeWatch::Loading::Game, true);
                 DestructionController::GetSingleton().OnPreLoadGame();
                 break;
             case SKSE::MessagingInterface::kPostLoadGame:
             case SKSE::MessagingInterface::kNewGame:
+                Debug::FreezeWatch::SetLoading(Debug::FreezeWatch::Loading::Game, false);
                 Config::GetSingleton().LoadFromDisk();
+                ApplyFreezeWatchSetting();
                 DestructionController::GetSingleton().OnPostLoadGame();
                 break;
             default:

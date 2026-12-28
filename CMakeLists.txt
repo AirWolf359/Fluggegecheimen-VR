@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.23)
 
 project(
     Fluggegecheimen
-    VERSION 0.8.0  # of the VR port: the only place where it is set. See docs/CHANGELOG.md for how it is counted.
+    VERSION 0.8.1  # of the VR port: the only place where it is set. See docs/CHANGELOG.md for how it is counted.
     DESCRIPTION "Procedural 3D mesh destruction and tree felling SKSE64 plugin for Skyrim SE/AE/VR"
     LANGUAGES CXX RC
 )

@@ -328,6 +328,7 @@ namespace Fluggegecheimen
                 else if (key == "bmenurequirealt") parsed.menuRequireAlt = ParseBool(val, parsed.menuRequireAlt);
                 else if (key == "ilanguage") parsed.language = ParseInt(val, parsed.language);
                 else if (key == "bdebugoverlay") parsed.debugOverlay = ParseBool(val, parsed.debugOverlay);
+                else if (key == "bfreezewatch") parsed.freezeWatch = ParseBool(val, parsed.freezeWatch);
             }
             ClampSettings(parsed);
             settings_ = parsed;
@@ -631,7 +632,8 @@ namespace Fluggegecheimen
             << "bMenuRequireCtrl=" << b(s.menuRequireCtrl) << "\n"
             << "bMenuRequireAlt=" << b(s.menuRequireAlt) << "\n"
             << "iLanguage=" << s.language << "\n"
-            << "bDebugOverlay=" << b(s.debugOverlay) << "\n";
+            << "bDebugOverlay=" << b(s.debugOverlay) << "\n"
+            << "bFreezeWatch=" << b(s.freezeWatch) << "\n";
 
         return out.good();
     }
